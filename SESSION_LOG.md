@@ -7,6 +7,53 @@ Be specific. "Worked on features" is useless. "Ran feature_flow.py, got KeyError
 sender column, traced to ingest output missing sender_email field" is useful.
 ---
 
+### Session: 2026-12-01 (CI/CD stage: workflow rewrite, dependency regrouping, test speed)
+**Stage:** Five commits on `feature/ci-pipeline`, created from an up-to-date `main`
+(bbfc888; the branch the user recreated did not exist in this clone, so it was
+created fresh). NOT pushed. The workflow has not run on GitHub; the Docker steps
+have not run anywhere (no docker in the agent session, by rule).
+
+**What I completed:**
+- Read the old `ci.yml`: the `retrain` job ran nothing (no drift file; skipped on
+  PRs; `promote_flow` never existed), `docker` only built on main and never started
+  the container, lint skipped `scripts/`. Replaced by three parallel jobs (ADR-016).
+- Dependencies (ADR-017): removed dvc, nltk, tqdm; `onnx` and `monitoring` extras;
+  `requires-python >=3.12,<3.13`. Import scan: zero imports of the seven packages
+  in src, scripts, tests. `evidently` stays (module-level imports at
+  `src/tasks/evaluate_tasks.py:21,26,27`; none inside functions). There was never a
+  DVC ADR, only a diagram line, which was fixed. `diag_early_stopping.py` deleted
+  (only text references: SESSION_LOG, ARCHITECTURE history, its own docstring).
+- Lint baseline on `scripts/` (agent session): black, ruff and isort clean. Local
+  tools: black 26.5.1, ruff 0.16.3, isort 8.0.1, now pinned in the lint job.
+- Tests: session-scoped `prefect_server` fixture (tests/conftest.py) replaces ten
+  `prefect_test_harness()` blocks; the four flow modules opt in with `pytestmark`.
+  Run of the four flow test files: 18 passed in 60 s, of which one 24.5 s setup
+  (cold server start, first test) and about 2 s per flow test afterwards.
+  `~/.prefect/prefect.db` and `-wal` unchanged (size, mtime) and `flow_run` rows
+  237 before and after, so the ingest and features flow tests no longer write there.
+- `tests/test_build_lookup.py` (4 tests; `build_lookup.py` 95%, only the
+  `__main__` line uncovered).
+- `scripts/build_smoke_bundle.py`, `scripts/smoke_check_api.py` and their tests
+  (the tests serve the synthetic bundle with the real app on a local port).
+- Coverage floor: pytest-cov reads `fail_under` from `[tool.coverage.report]`;
+  with 99 a run at 95% exited 1 ("Required test coverage of 99.0% not reached");
+  restored to 90.
+
+**What broke / open:**
+- The two `<PASTE ...>` placeholders in the request (lint output, `--durations`
+  baseline) were never filled in, so there is no before-timing from the user to
+  compare with. Compare by rerunning
+  `pytest tests/test_train_flow.py tests/test_evaluate_flow.py -q --durations=15`.
+- Not verified: Docker build, the bundle script inside the image, the container
+  smoke test, the GitHub run. Package-count drop from the regrouping.
+
+**Next session — first thing to do:**
+> Run the full suite and the package-count commands in your terminal, push, open
+> the PR, read the first CI run (skip reasons from `-rs`, the Docker job), then set
+> branch protection (README, Continuous integration) and update this log.
+
+---
+
 ### Session: 2026-11-17 (post-merge housekeeping)
 **Stage:** PR #3 (`feature/training-stage`) merged into `main` as `bbfc888` (a merge
 commit, so `git branch --merged` listed the branch). D2 is complete.

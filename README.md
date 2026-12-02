@@ -63,8 +63,9 @@ baseline/CI evaluation: `559ccf6356494eecabb332c47eff2105`.
 
 ## Setup
 
-Python 3.12 in a virtual environment, which leaves the system Python alone
-(stock Ubuntu 24.04 refuses `pip install` outside a venv, PEP 668):
+Python 3.12.x (`requires-python` is `>=3.12,<3.13`) in a virtual environment,
+which leaves the system Python alone (stock Ubuntu 24.04 refuses `pip install`
+outside a venv, PEP 668):
 
 ```bash
 sudo apt install python3-venv   # only if the next line reports ensurepip is missing
@@ -73,6 +74,10 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
+The ONNX and Prometheus dependencies belong to stages that are NOT STARTED, so
+they are optional extras (`pip install -e ".[dev,onnx]"`, `".[dev,monitoring]"`)
+rather than part of the default install (ADR-017).
+
 [uv](https://github.com/astral-sh/uv) is an optional, faster alternative
 (`uv venv` then `uv pip install -e ".[dev]"`). Install it with `pipx install uv`
 or astral's installer, not `pip install uv`. These commands have not been
@@ -80,7 +85,8 @@ verified end to end on a clean machine.
 
 ### Reproducibility
 
-The reported numbers were produced with Python 3.12.3 and the library versions
+CI uses the latest 3.12 patch release and prints it in every job. The reported
+numbers were produced with Python 3.12.3 and the library versions
 in the saved model's own `requirements.txt`: mlflow 3.15.1, lightgbm 4.7.0,
 numpy 2.5.2, pandas 2.3.3, scikit-learn 1.9.0, scipy 1.18.0 and skops 0.14.0.
 The `pyproject.toml` dependencies are floors with no lock file, so other
@@ -216,14 +222,36 @@ makes `hour_of_day` and `day_of_week` -1 and changes the score. The score is
 uncalibrated (inflated by `scale_pos_weight`), not a probability, and
 `/model-info` returns the full caveats.
 
+## Continuous integration
+
+`.github/workflows/ci.yml` (ADR-016) defines three independent jobs on pushes
+and pull requests to `main`: **Lint** (black, ruff, isort at pinned versions over
+`src`, `tests`, `scripts`), **Tests** (pytest with junit and coverage artifacts,
+coverage floor 90% from `pyproject.toml`) and **Docker image** (build, static
+Docker file tests, then a container smoke test on a synthetic bundle: `/health`,
+`/model-info`, one `/predict`, non-root check). It uses no real data, registry or
+secrets. Status: written and each script and test run locally; the workflow has
+not yet run on GitHub.
+
+Branch protection on `main` is set by hand (Settings, Branches):
+- Require a pull request before merging, with **Require approvals unchecked**
+  (a solo repository: GitHub does not let you approve your own PR).
+- Require status checks to pass before merging, and require branches to be up to
+  date: **Lint**, **Tests**, **Docker image**. The names only appear in the picker
+  after the workflow has run once.
+- Block force pushes and deletions of `main`.
+- Optional: automatically delete head branches after merge; default workflow
+  permissions read-only.
+
 ## Roadmap
 
 | Stage | Status |
 |---|---|
 | Serving API | **Built:** registry-backed, versioned lookup, parity-tested; no batch, `/metrics` or prediction logging yet |
 | Docker image | **BUILT** (hashed lock, non-root, read-only, verified bundle) |
+| CI (lint, tests, container smoke test) | **WRITTEN**, first GitHub run pending |
 | Live monitoring | **NOT STARTED** |
-| CI/CD for ML: automated retraining/promotion/deployment | **NOT STARTED** |
+| Automated retraining/promotion/deployment | **NOT STARTED** |
 | ONNX export and runtime validation | **NOT STARTED** |
 
 Variant 3 (`no-label-inputs`) is deferred, not built. ADR-013 retains the
@@ -231,6 +259,6 @@ current model only as the reference for future serving/monitoring work.
 
 ## Evidence and interview context
 
-- [Architecture decisions](ARCHITECTURE.md): ADR-001 through ADR-014, including superseded history.
+- [Architecture decisions](ARCHITECTURE.md): ADR-001 through ADR-017, including superseded history.
 - [Project narrative](PROJECT_NARRATIVE.md): diagnostics, corrections, two-minute pitch and eight interview questions.
 - [Session log](SESSION_LOG.md): run IDs, execution results and stage checkpoints.
