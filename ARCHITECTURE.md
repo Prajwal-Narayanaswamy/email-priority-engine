@@ -16,7 +16,7 @@ leaving the machine.
 │                         ↓ Pydantic validation                   │
 │               [Prefect: feature_flow] → Feature parquet         │
 │                         ↓                                       │
-│               DVC tracks all data artifacts                     │
+│       Data artifacts stay local and gitignored (ADR-017)        │
 └─────────────────────────────────────────────────────────────────┘
                           ↓
 ┌─────────────────────────────────────────────────────────────────┐
@@ -103,7 +103,7 @@ Enron has no priority labels. Label definition:
 Overkill would be Kafka or PostgreSQL. SQLite is sufficient for a local serving layer
 logging predictions for drift input. Swap to PostgreSQL if serving goes to production.
 
-### ADR-007: ONNX export
+### ADR-007: ONNX export (deferred: NOT STARTED; dependencies in the optional `onnx` extra, ADR-017)
 Demonstrates understanding of edge/on-device inference constraints. Relevant for
 Apple ML roles and any embedded/mobile ML position. LightGBM → ONNX via
 sklearn-onnx. Validated by running inference through onnxruntime.
@@ -554,6 +554,32 @@ container.
   asserts only that the setting is present, not the behavior.
 - The CI docker job (`.github/workflows/ci.yml`) still points at the Dockerfile
   path but is untouched, and the CI/CD stage owns its other problems.
+
+### ADR-017: Dependency regrouping (approved and implemented)
+**Context:** The 2026-11-02 audit found that no code in `src/`, `scripts/` or
+`tests/` imports `dvc`, `nltk`, `tqdm`, `onnx`, `onnxruntime`, `skl2onnx` or
+`prometheus_client` (an import scan, at module level and inside functions). They
+belong to stages that do not exist yet, yet every `pip install -e ".[dev]"`
+pulled them and their transitive trees (about 250 packages in total).
+
+**Decisions:**
+1. **Removed:** `dvc`, `nltk` and `tqdm`. Data artifacts stay local and gitignored
+   (`data/` is never committed), and there is no `.dvc/` directory or DVC
+   remote. There was never a DVC ADR; the only mention was the data-layer line in
+   the architecture diagram, which now says so. Re-adding DVC needs its own ADR.
+2. **Optional extras:** `onnx` (`onnx`, `onnxruntime`, `skl2onnx`; ADR-007 is
+   deferred) and `monitoring` (`prometheus-client`). Install with
+   `pip install -e ".[dev,onnx]"` when that stage starts.
+3. **Kept:** `evidently`, imported by `src/tasks/evaluate_tasks.py`
+   (`evidently_baseline_task`).
+4. **`requires-python = ">=3.12,<3.13"`.** Only 3.12 is tested; CI follows the
+   latest 3.12 patch (ADR-016) and the reported numbers were produced on 3.12.3.
+5. The serving import closure is unchanged, so `requirements-serving.in` and the
+   lock are untouched.
+
+**Consequences:** a smaller dev install and a smaller dependency-resolution
+surface. `prometheus-client` and `tqdm` may still arrive as transitive
+dependencies of other packages; they are no longer declared by this project.
 
 ## Feature Hypotheses
 Every feature requires a hypothesis before implementation. Validate in EDA notebook.

@@ -2,7 +2,7 @@
 name = "email-intelligence-pipeline"
 version = "0.1.0"
 description = "End-to-end MLOps pipeline for email priority classification"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.13"
 
 dependencies = [
     # Orchestration
@@ -11,12 +11,6 @@ dependencies = [
     # ML
     "scikit-learn>=1.5.0",
     "lightgbm>=4.7.0",
-    "onnx>=1.16.0",
-    "onnxruntime>=1.18.0",
-    "skl2onnx>=0.5.0",
-
-    # NLP
-    "nltk>=3.8.0",
 
     # Data
     "pandas>=2.2.0,<3",  # evidently 0.7.x imports pandas internals removed in 3.0
@@ -40,19 +34,24 @@ dependencies = [
     "fastapi>=0.111.0",
     "uvicorn[standard]>=0.30.0",
 
-    # Monitoring
+    # Drift evaluation (src/tasks/evaluate_tasks.py)
     "evidently>=0.4.30",
-    "prometheus-client>=0.20.0",
-
-    # Data versioning
-    "dvc>=3.51.0",
 
     # Utilities
-    "tqdm>=4.66.0",
     "click>=8.1.0",
 ]
 
 [project.optional-dependencies]
+# Planned ONNX export stage (ADR-007): NOT STARTED, nothing imports these yet.
+onnx = [
+    "onnx>=1.16.0",
+    "onnxruntime>=1.18.0",
+    "skl2onnx>=0.5.0",
+]
+# Planned live-monitoring stage: NOT STARTED, nothing imports this yet.
+monitoring = [
+    "prometheus-client>=0.20.0",
+]
 # Runtime needs of the API in MODEL_SOURCE=bundle mode (no mlflow, no training
 # stack). The image installs a hashed, pinned lock compiled from this group.
 serving = [
