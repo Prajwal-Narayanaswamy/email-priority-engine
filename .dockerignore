@@ -34,5 +34,4 @@ htmlcov
 **/__pycache__
 **/*.py[cod]
 **/*.egg-info
-diag_early_stopping.py
 pyproject.toml
