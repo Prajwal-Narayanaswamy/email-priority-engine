@@ -75,10 +75,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # tests/test_docker_files.py needs no fixtures, but it imports src.serving.app
+      # in a subprocess to compute the image's import closure, so install exactly
+      # the serving lock the image uses (it includes pyyaml) plus pytest.
+      # --noconftest: tests/conftest.py imports numpy and pandas helpers for other
+      # test files; this job must not depend on them.
       - name: Static Docker file checks
         run: |
-          python -m pip install pytest pyyaml
-          pytest -q tests/test_docker_files.py
+          python -m pip install --require-hashes -r requirements-serving.lock
+          python -m pip install pytest
+          pytest -q --noconftest tests/test_docker_files.py
       - uses: docker/setup-buildx-action@v3
       - name: Build the serving image
         uses: docker/build-push-action@v6

@@ -7,6 +7,54 @@ Be specific. "Worked on features" is useless. "Ran feature_flow.py, got KeyError
 sender column, traced to ingest output missing sender_email field" is useful.
 ---
 
+### Session: 2026-12-01 (CI fix: static Docker checks failed on main after PR #5)
+**Stage:** One fix commit (`b0ba634`) on `fix/ci-docker-static-checks`, from `main`
+at `75a8262` (PR #5 merged). NOT pushed; the fix has not run on GitHub.
+
+**What failed:** On `main` after PR #5 the Docker image job stopped at "Static
+Docker file checks", so buildx, the build and the container smoke test never ran.
+- Cause 1: the step installed only pytest and pyyaml; pytest loads
+  `tests/conftest.py` first, which does `import numpy as np` (line 10) ->
+  `ModuleNotFoundError`, exit code 4. `tests/test_docker_files.py` itself uses no
+  conftest fixtures.
+- Cause 2 (found while verifying, not in the CI log): `--noconftest` alone still
+  fails `test_dockerfile_copies_exactly_the_import_closure_of_the_app`, which
+  imports `src.serving.app` in a subprocess and so needs fastapi, pandas and the
+  other serving packages.
+
+**Fix:** the step now runs `pip install --require-hashes -r
+requirements-serving.lock`, `pip install pytest`, then `pytest -q --noconftest
+tests/test_docker_files.py` (the lock already includes pyyaml). Mistake behind it:
+I verified the step in the dev `.venv`, which hides missing packages, instead of
+in a bare environment.
+
+**Verified locally (throwaway venvs in /tmp, deleted afterwards):**
+- Bare venv (pytest + pyyaml): the old command reproduced exit 4; with
+  `--noconftest` 26 passed, 1 failed (the import-closure test).
+- Lock-only venv (38 packages, no mlflow or prefect): the new command, run from the
+  repo root, gave 27 passed, exit 0; the lock install took about 37 s.
+- `scripts/smoke_check_api.py` is stdlib only: run with `python -S` against a
+  closed port it started and exited 1 with a connection-refused failure, as intended.
+- `scripts/build_smoke_bundle.py` run with only the files the Dockerfile copies
+  (`src/__init__.py`, `features`, `labels`, `serving`) on the lock-only venv built
+  and verified a bundle (exit 0). Not a Docker run.
+- The workflow YAML parses; no other step runs repo Python on the runner.
+- Harmless: pytest prints `Unknown config option: asyncio_mode` in the bare venvs
+  because pytest-asyncio is not installed there. It would only matter under strict
+  config.
+
+**Still unverified (has never run anywhere):** the buildx image build, the
+container starting and becoming healthy, the `/health`, `/model-info` and
+`/predict` smoke checks inside CI, the non-root check (`docker exec api id -u`),
+and the bundle script inside the actual image.
+
+**Next session — first thing to do:**
+> Push the fix, open the PR, and read the Docker job's log from the build step
+> onward (healthy wait, smoke check, non-root). Branch protection (README,
+> Continuous integration) needs the check names to exist first.
+
+---
+
 ### Session: 2026-12-01 (CI/CD stage: workflow rewrite, dependency regrouping, test speed)
 **Stage:** Five commits on `feature/ci-pipeline`, created from an up-to-date `main`
 (bbfc888; the branch the user recreated did not exist in this clone, so it was
