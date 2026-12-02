@@ -16,7 +16,7 @@ leaving the machine.
 │                         ↓ Pydantic validation                   │
 │               [Prefect: feature_flow] → Feature parquet         │
 │                         ↓                                       │
-│               DVC tracks all data artifacts                     │
+│       Data artifacts stay local and gitignored (ADR-017)        │
 └─────────────────────────────────────────────────────────────────┘
                           ↓
 ┌─────────────────────────────────────────────────────────────────┐
@@ -103,7 +103,7 @@ Enron has no priority labels. Label definition:
 Overkill would be Kafka or PostgreSQL. SQLite is sufficient for a local serving layer
 logging predictions for drift input. Swap to PostgreSQL if serving goes to production.
 
-### ADR-007: ONNX export
+### ADR-007: ONNX export (deferred: NOT STARTED; dependencies in the optional `onnx` extra, ADR-017)
 Demonstrates understanding of edge/on-device inference constraints. Relevant for
 Apple ML roles and any embedded/mobile ML position. LightGBM → ONNX via
 sklearn-onnx. Validated by running inference through onnxruntime.
@@ -552,8 +552,86 @@ container.
   still fails safe: exit 3 with "bundle file manifest.json is missing in
   /bundle". Recovery: `sudo rm -rf serving_bundle`, then re-export. The test
   asserts only that the setting is present, not the behavior.
-- The CI docker job (`.github/workflows/ci.yml`) still points at the Dockerfile
-  path but is untouched, and the CI/CD stage owns its other problems.
+- The CI docker job was rewritten under ADR-016 (it now starts the container
+  against a synthetic bundle).
+
+### ADR-016: CI design (approved; workflow written, first GitHub run pending)
+**Context:** The first `ci.yml` was a template. Its `retrain` job ran
+`src.flows.promote_flow`, which does not exist, and on PR #3 and on main it was
+green while doing nothing (no drift file in a checkout; the job was skipped on
+PRs). Its docker job only built the image on `main`, never started it. Linting
+skipped `scripts/`, the job-wide `MLFLOW_TRACKING_URI` pointed at a server nobody
+runs, coverage went to a codecov step that cannot fail, and the Python patch
+version floated unnoticed (CI ran 3.12.16, local 3.12.3).
+
+**Decisions:**
+1. **Triggers:** push to `main` and pull requests to `main`. A concurrency group
+   per ref cancels superseded runs on PRs only. Every job has `timeout-minutes`,
+   the token is read-only, there are no secrets, and actions are pinned to major
+   versions.
+2. **Three independent jobs, no `needs` chain:** `Lint`, `Tests`, `Docker image`.
+   Branch protection is the gate, so a failure in one does not hide the others.
+3. **Lint:** black, ruff and isort in check mode over `src`, `tests` and `scripts`,
+   installed at exact versions equal to the maintainer's environment (black
+   26.5.1, ruff 0.16.3, isort 8.0.1). Update the pins together with local tools.
+4. **Tests:** `pip install -e ".[dev]"` on Python 3.12, `pytest -rs` (skip reasons
+   are printed), junit and coverage XML uploaded as artifacts, no MLflow URI in
+   the environment. The four local-only parity tests skip because the registry,
+   lookup and features parquet are not in a checkout; nothing else may skip.
+5. **Coverage floor:** `fail_under = 90` in `pyproject.toml`, enforced by
+   pytest-cov whenever `--cov` is used (verified: a floor of 99 failed a run at
+   95%). CI measured 94% before `build_lookup` was tested. Ratchet up, never down.
+6. **Docker job:** run `tests/test_docker_files.py`, build `docker/api/Dockerfile`
+   with buildx and a GitHub Actions layer cache, then an end-to-end smoke test
+   without real data. `scripts/build_smoke_bundle.py` runs inside the freshly
+   built image, so the synthetic LightGBM model is serialized with the lock's
+   library versions, and verifies the bundle with the loaders the API uses. The
+   container then starts read-only with all capabilities dropped; the job waits
+   for the healthcheck and runs `scripts/smoke_check_api.py` (`/health`,
+   `/model-info`, one `/predict`) and asserts the process is not uid 0.
+7. **Python policy:** the supported minor is 3.12 (`requires-python =
+   ">=3.12,<3.13"`). CI and the image float on the latest 3.12 patch; the
+   reported results were produced on 3.12.3.
+
+**Out of scope (each needs its own ADR):** deployment, pushing images to a
+registry, retraining or drift-triggered jobs, any access to the MLflow registry or
+`mlflow.db` from CI, scheduled runs, a Python version matrix, Codecov, and the
+monitoring stack.
+
+**Known limitations:**
+- The workflow has been validated as YAML and every script and test it uses has
+  been run locally, but the workflow itself has not yet run on GitHub, and the
+  Docker steps have not yet run anywhere.
+- The compose file is checked statically only; the CI container uses the same
+  hardening flags but is started with `docker run`.
+- Unpinned transitive dependencies mean a test could change behavior between
+  runs; the serving image is the only locked environment.
+
+### ADR-017: Dependency regrouping (approved and implemented)
+**Context:** The 2026-11-02 audit found that no code in `src/`, `scripts/` or
+`tests/` imports `dvc`, `nltk`, `tqdm`, `onnx`, `onnxruntime`, `skl2onnx` or
+`prometheus_client` (an import scan, at module level and inside functions). They
+belong to stages that do not exist yet, yet every `pip install -e ".[dev]"`
+pulled them and their transitive trees (about 250 packages in total).
+
+**Decisions:**
+1. **Removed:** `dvc`, `nltk` and `tqdm`. Data artifacts stay local and gitignored
+   (`data/` is never committed), and there is no `.dvc/` directory or DVC
+   remote. There was never a DVC ADR; the only mention was the data-layer line in
+   the architecture diagram, which now says so. Re-adding DVC needs its own ADR.
+2. **Optional extras:** `onnx` (`onnx`, `onnxruntime`, `skl2onnx`; ADR-007 is
+   deferred) and `monitoring` (`prometheus-client`). Install with
+   `pip install -e ".[dev,onnx]"` when that stage starts.
+3. **Kept:** `evidently`, imported by `src/tasks/evaluate_tasks.py`
+   (`evidently_baseline_task`).
+4. **`requires-python = ">=3.12,<3.13"`.** Only 3.12 is tested; CI follows the
+   latest 3.12 patch (ADR-016) and the reported numbers were produced on 3.12.3.
+5. The serving import closure is unchanged, so `requirements-serving.in` and the
+   lock are untouched.
+
+**Consequences:** a smaller dev install and a smaller dependency-resolution
+surface. `prometheus-client` and `tqdm` may still arrive as transitive
+dependencies of other packages; they are no longer declared by this project.
 
 ## Feature Hypotheses
 Every feature requires a hypothesis before implementation. Validate in EDA notebook.

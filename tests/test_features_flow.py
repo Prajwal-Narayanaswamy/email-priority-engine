@@ -9,6 +9,8 @@ import pytest
 
 from src.flows.feature_flow import feature_flow
 
+pytestmark = pytest.mark.usefixtures("prefect_server")
+
 
 @pytest.fixture
 def labeled_parquet(tmp_path: Path) -> Path:
