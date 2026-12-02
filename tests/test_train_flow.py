@@ -6,10 +6,11 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from prefect.testing.utilities import prefect_test_harness
 
 from src.flows.train_flow import train_flow
 from src.tasks import train_tasks
+
+pytestmark = pytest.mark.usefixtures("prefect_server")
 
 
 @pytest.fixture
@@ -27,10 +28,7 @@ def mock_mlflow(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 def test_train_flow_runs_both_variants(
     features_parquet: Path, mock_mlflow: MagicMock
 ) -> None:
-    with prefect_test_harness():
-        results = train_flow(
-            input_path=str(features_parquet), limit=200, n_estimators=20
-        )
+    results = train_flow(input_path=str(features_parquet), limit=200, n_estimators=20)
 
     assert [r["variant"] for r in results] == [
         "with-keyword-features",
@@ -42,13 +40,12 @@ def test_train_flow_runs_both_variants(
 def test_train_flow_runs_selected_variant_only(
     features_parquet: Path, mock_mlflow: MagicMock
 ) -> None:
-    with prefect_test_harness():
-        results = train_flow(
-            input_path=str(features_parquet),
-            limit=200,
-            n_estimators=20,
-            variants=["behavioral-only"],
-        )
+    results = train_flow(
+        input_path=str(features_parquet),
+        limit=200,
+        n_estimators=20,
+        variants=["behavioral-only"],
+    )
 
     assert len(results) == 1
     assert results[0]["variant"] == "behavioral-only"
@@ -58,10 +55,7 @@ def test_train_flow_runs_selected_variant_only(
 def test_train_flow_shares_one_split_across_variants(
     features_parquet: Path, mock_mlflow: MagicMock
 ) -> None:
-    with prefect_test_harness():
-        results = train_flow(
-            input_path=str(features_parquet), limit=200, n_estimators=20
-        )
+    results = train_flow(input_path=str(features_parquet), limit=200, n_estimators=20)
 
     first, second = results
     for key in ("train_rows", "val_rows", "test_rows"):
@@ -73,10 +67,7 @@ def test_train_flow_shares_one_split_across_variants(
 def test_train_flow_behavioral_variant_has_fewer_columns(
     features_parquet: Path, mock_mlflow: MagicMock
 ) -> None:
-    with prefect_test_harness():
-        results = train_flow(
-            input_path=str(features_parquet), limit=200, n_estimators=20
-        )
+    results = train_flow(input_path=str(features_parquet), limit=200, n_estimators=20)
 
     by_name = {r["variant"]: r for r in results}
     assert (
@@ -88,10 +79,7 @@ def test_train_flow_behavioral_variant_has_fewer_columns(
 def test_train_flow_returns_metrics_in_range(
     features_parquet: Path, mock_mlflow: MagicMock
 ) -> None:
-    with prefect_test_harness():
-        results = train_flow(
-            input_path=str(features_parquet), limit=200, n_estimators=20
-        )
+    results = train_flow(input_path=str(features_parquet), limit=200, n_estimators=20)
 
     for result in results:
         for key in ("test_f1", "test_precision", "test_recall"):

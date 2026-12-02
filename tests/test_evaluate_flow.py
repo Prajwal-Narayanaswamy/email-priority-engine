@@ -9,11 +9,12 @@ from unittest.mock import MagicMock
 
 import pytest
 from click.testing import CliRunner
-from prefect.testing.utilities import prefect_test_harness
 
 import src.flows.evaluate_flow as flow_module
 from src.flows.evaluate_flow import evaluate_flow, main
 from src.tasks import evaluate_tasks
+
+pytestmark = pytest.mark.usefixtures("prefect_server")
 
 TASK_NAMES = (
     "load_split_task",
@@ -67,16 +68,14 @@ def mock_tasks(monkeypatch: pytest.MonkeyPatch) -> dict[str, MagicMock]:
 def test_evaluate_flow_calls_tasks_in_order(
     mock_tasks: dict[str, MagicMock],
 ) -> None:
-    with prefect_test_harness():
-        evaluate_flow(input_path="data/features/features.parquet", source_run_id="abc")
+    evaluate_flow(input_path="data/features/features.parquet", source_run_id="abc")
     assert mock_tasks["calls"] == list(TASK_NAMES)
 
 
 def test_evaluate_flow_threads_run_id_threshold_and_splits(
     mock_tasks: dict[str, MagicMock],
 ) -> None:
-    with prefect_test_harness():
-        evaluate_flow(input_path="data/features/features.parquet", source_run_id="abc")
+    evaluate_flow(input_path="data/features/features.parquet", source_run_id="abc")
 
     splits = mock_tasks["returns"]["load_split_task"]
     model = mock_tasks["returns"]["load_model_task"]
@@ -109,10 +108,9 @@ def test_evaluate_flow_threads_run_id_threshold_and_splits(
 def test_evaluate_flow_returns_all_summaries(
     mock_tasks: dict[str, MagicMock],
 ) -> None:
-    with prefect_test_harness():
-        result = evaluate_flow(
-            input_path="data/features/features.parquet", source_run_id="abc"
-        )
+    result = evaluate_flow(
+        input_path="data/features/features.parquet", source_run_id="abc"
+    )
     assert set(result) == {"evaluation", "diagnostic", "drift"}
     assert result["evaluation"]["run_id"] == "eval-run-id"
 
@@ -136,10 +134,9 @@ def test_cli_rejects_missing_input(
     mock_tasks: dict[str, MagicMock], tmp_path: Path
 ) -> None:
     runner = CliRunner()
-    with prefect_test_harness():
-        result = runner.invoke(
-            main, ["--run-id", "abc", "--input", str(tmp_path / "f.parquet")]
-        )
+    result = runner.invoke(
+        main, ["--run-id", "abc", "--input", str(tmp_path / "f.parquet")]
+    )
     assert result.exit_code != 0  # input must exist
 
 
@@ -147,18 +144,17 @@ def test_cli_passes_options_to_flow(
     mock_tasks: dict[str, MagicMock], features_parquet: Path
 ) -> None:
     runner = CliRunner()
-    with prefect_test_harness():
-        result = runner.invoke(
-            main,
-            [
-                "--run-id",
-                "abc",
-                "--input",
-                str(features_parquet),
-                "--reference-cap",
-                "1000",
-            ],
-        )
+    result = runner.invoke(
+        main,
+        [
+            "--run-id",
+            "abc",
+            "--input",
+            str(features_parquet),
+            "--reference-cap",
+            "1000",
+        ],
+    )
     assert result.exit_code == 0, result.output
     mock_tasks["load_split_task"].assert_called_once()
     assert mock_tasks["evidently_baseline_task"].call_args[1]["reference_cap"] == 1000

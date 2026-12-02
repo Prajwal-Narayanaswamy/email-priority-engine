@@ -57,6 +57,23 @@ def mlflow_globals() -> Iterator[None]:
         yield
 
 
+@pytest.fixture(scope="session")
+def prefect_server() -> Iterator[None]:
+    """One temporary Prefect API server and database for the whole test run.
+
+    `prefect_test_harness` starts a subprocess server on a fresh SQLite file, which
+    costs several seconds, so flow test modules share one instead of starting one
+    per test. Flow tests opt in with
+    `pytestmark = pytest.mark.usefixtures("prefect_server")`; it is deliberately
+    not autouse, so runs that never touch a flow do not pay for it. It also keeps
+    flow runs out of the real `~/.prefect` database.
+    """
+    from prefect.testing.utilities import prefect_test_harness
+
+    with prefect_test_harness(server_startup_timeout=60):
+        yield
+
+
 @pytest.fixture
 def sample_archive(tmp_path: Path) -> Path:
     """A small tar.gz archive with three synthetic emails."""

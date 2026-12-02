@@ -5,8 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from src.flows.ingest_flow import ingest_flow
+
+pytestmark = pytest.mark.usefixtures("prefect_server")
 
 
 def test_ingest_flow_end_to_end(sample_archive: Path, tmp_path: Path) -> None:
