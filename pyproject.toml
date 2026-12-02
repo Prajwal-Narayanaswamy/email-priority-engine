@@ -106,3 +106,9 @@ asyncio_mode = "auto"
 [tool.coverage.run]
 source = ["src"]
 omit = ["tests/*", "notebooks/*"]
+
+[tool.coverage.report]
+# Enforced by pytest-cov whenever --cov is used (CI, ADR-016). Measured 94% in CI
+# on 2026-11 (local-only parity tests skip there), so this leaves a few points of
+# slack; ratchet up, never down.
+fail_under = 90
