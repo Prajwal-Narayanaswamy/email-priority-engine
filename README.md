@@ -74,9 +74,10 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
-The ONNX and Prometheus dependencies belong to stages that are NOT STARTED, so
-they are optional extras (`pip install -e ".[dev,onnx]"`, `".[dev,monitoring]"`)
-rather than part of the default install (ADR-017).
+The ONNX dependencies belong to a stage that is NOT STARTED, so they are an
+optional extra (`pip install -e ".[dev,onnx]"`) rather than part of the default
+install (ADR-017). `prometheus-client` is a core dependency since monitoring M1
+(ADR-018).
 
 [uv](https://github.com/astral-sh/uv) is an optional, faster alternative
 (`uv venv` then `uv pip install -e ".[dev]"`). Install it with `pipx install uv`
