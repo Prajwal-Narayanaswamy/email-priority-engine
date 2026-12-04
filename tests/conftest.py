@@ -48,6 +48,14 @@ def build_archive(path: Path, emails: dict[str, bytes]) -> Path:
     return path
 
 
+@pytest.fixture(autouse=True)
+def no_prediction_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never let a developer's .env point a test at a real prediction log."""
+    from src.serving import config
+
+    monkeypatch.setattr(config, "PREDICTION_LOG_DB", None)
+
+
 @pytest.fixture
 def mlflow_globals() -> Iterator[None]:
     """Isolate MLflow's global URIs and the env vars that mirror them."""

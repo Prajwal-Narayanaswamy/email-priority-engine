@@ -88,6 +88,15 @@ def test_bundle_metadata_matches_what_was_written(
     assert "exported_at" in document
 
 
+def test_bundle_sha256_is_the_sha256_of_manifest_json(
+    made: tuple[Path, ServingMetadata],
+) -> None:
+    bundle_dir, _ = made
+    loaded = bundle.load_bundle_metadata(bundle_dir)
+    assert loaded.bundle_sha256 == file_sha256(bundle_dir / bundle.MANIFEST_FILE)
+    assert len(loaded.bundle_sha256) == 64
+
+
 def test_serving_from_bundle_end_to_end(served: Path) -> None:
     with TestClient(app) as client:
         info = client.get("/model-info").json()

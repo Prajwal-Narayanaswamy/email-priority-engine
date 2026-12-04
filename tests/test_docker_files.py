@@ -34,7 +34,6 @@ FORBIDDEN_IN_IMAGE = (
     "onnxruntime",
     "skl2onnx",
     "nltk",
-    "prometheus-client",
     "pytest",
 )
 NEVER_COPIED = ("data", "mlruns", "serving_bundle", ".venv", ".git", "tests", ".env")
@@ -87,6 +86,10 @@ def test_every_pin_has_hashes_and_nothing_heavy_is_locked() -> None:
         if re.match(r"[A-Za-z0-9_.-]+==", block):
             assert "--hash=sha256:" in block, block.splitlines()[0]
     assert not set(FORBIDDEN_IN_IMAGE) & set(pins)
+
+
+def test_prometheus_client_is_locked_for_the_metrics_endpoint() -> None:
+    assert "prometheus-client" in _lock_pins()
 
 
 def test_lock_targets_linux_python_312() -> None:
@@ -148,6 +151,22 @@ def test_dockerfile_installs_from_the_hashed_lock_with_env_and_cmd() -> None:
     assert "EXPOSE 8000" in text
     assert '"src.serving.app:app"' in text and '"--port", "8000"' in text
     assert "mlflow" not in text.lower()
+
+
+def test_dockerfile_creates_the_prediction_log_directory_owned_by_the_user() -> None:
+    lines = _dockerfile_instructions()
+    run = [line for line in lines if "mkdir /predictions" in line]
+    assert len(run) == 1 and "chown 10001:10001 /predictions" in run[0]
+    # The directory must exist before the switch to the non-root user.
+    user_index = next(i for i, line in enumerate(lines) if line.startswith("USER "))
+    assert lines.index(run[0]) < user_index
+
+
+def test_dockerfile_cmd_runs_a_single_worker() -> None:
+    # In-process metrics and the single log connection depend on one process.
+    cmd = [line for line in _dockerfile_instructions() if line.startswith("CMD ")]
+    assert len(cmd) == 1
+    assert "--workers" not in cmd[0]
 
 
 def test_dockerfile_copies_nothing_it_must_not() -> None:
@@ -242,10 +261,21 @@ def test_compose_has_only_the_hardened_api_service() -> None:
 def test_compose_mounts_the_bundle_read_only_with_create_host_path_false() -> None:
     # Only the configuration is asserted. Docker Desktop on WSL was observed to
     # create an empty root-owned serving_bundle/ anyway (ADR-015).
-    (volume,) = _service()["volumes"]
+    volume = next(v for v in _service()["volumes"] if v["target"] == "/bundle")
     assert volume["source"] == "./serving_bundle"
     assert volume["target"] == "/bundle" and volume["read_only"] is True
     assert volume["bind"]["create_host_path"] is False
+
+
+def test_compose_prediction_log_is_a_read_write_named_volume() -> None:
+    api = _service()
+    volume = next(v for v in api["volumes"] if v["target"] == "/predictions")
+    # A named volume, not a bind mount: SQLite WAL is unreliable on WSL 9p/drvfs.
+    assert volume["type"] == "volume" and volume["source"] == "prediction_log"
+    assert not volume.get("read_only")
+    assert "prediction_log" in yaml.safe_load(COMPOSE.read_text())["volumes"]
+    assert api["environment"]["PREDICTION_LOG_DB"] == "/predictions/predictions.db"
+    assert api["read_only"] is True  # the root filesystem stays read-only
 
 
 def test_compose_healthcheck_matches_the_image() -> None:

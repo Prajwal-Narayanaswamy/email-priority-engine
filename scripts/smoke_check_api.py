@@ -1,4 +1,5 @@
-"""Assert that a running serving container answers /health, /model-info, /predict.
+"""Assert that a running serving container answers /health, /model-info, /predict
+and exposes /metrics.
 
 Standard library only, so CI can run it on the bare runner against the container
 that serves the synthetic bundle from scripts/build_smoke_bundle.py. Exits 0 if
@@ -35,6 +36,16 @@ def _request(url: str, payload: dict[str, Any] | None = None) -> tuple[int, Any]
         return response.status, json.loads(response.read())
 
 
+def _predictions_total(base: str) -> tuple[float, str]:
+    """Return (predictions_total, whole /metrics text) from the Prometheus page."""
+    with urllib.request.urlopen(f"{base}/metrics", timeout=TIMEOUT_SECONDS) as response:
+        text = response.read().decode("utf-8")
+    for line in text.splitlines():
+        if line.startswith("predictions_total "):
+            return float(line.split()[1]), text
+    return -1.0, text
+
+
 def check_api(base_url: str) -> list[str]:
     """Return a list of failed expectations (empty when the API is healthy)."""
     base = base_url.rstrip("/")
@@ -66,6 +77,7 @@ def check_api(base_url: str) -> list[str]:
         columns = info.get("feature_columns") or []
         expect(bool(columns), "feature_columns is empty")
 
+        before, _ = _predictions_total(base)
         status, prediction = _request(
             f"{base}/predict",
             {
@@ -85,6 +97,15 @@ def check_api(base_url: str) -> list[str]:
             set(prediction.get("features", {})) == set(columns),
             "predict features differ from /model-info feature_columns",
         )
+
+        # One predict above must raise the counter by exactly 1 (a fresh container
+        # therefore shows `predictions_total 1.0`).
+        after, metrics_text = _predictions_total(base)
+        expect(
+            before >= 0 and after == before + 1,
+            f"predictions_total went {before} -> {after}, expected +1",
+        )
+        expect("model_info{" in metrics_text, "/metrics has no model_info series")
     except Exception as exc:  # noqa: BLE001 - any transport/parse error is a failure
         failures.append(f"request failed: {exc!r}")
     return failures
@@ -102,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("FAIL: %s", failure)
     if failures:
         return 1
-    logger.info("smoke check passed: /health, /model-info and /predict are OK")
+    logger.info("smoke check passed: /health, /model-info, /predict, /metrics OK")
     return 0
 
 

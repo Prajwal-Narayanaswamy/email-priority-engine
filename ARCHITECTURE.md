@@ -453,6 +453,7 @@ and departs from the architecture diagram above:
 
 **Out of scope for this pass:** Docker, `/predict/batch`, `/metrics`, SQLite
 prediction logging and ONNX. Each needs its own approval.
+*(ADR-018 later lifted `/metrics` and prediction logging for monitoring M1.)*
 
 ### ADR-015: Serving image and model bundle (approved; bundle code implemented; Dockerfile, compose and lock written; image built and verified 2026-11-17)
 **Context:** The existing `docker/api/Dockerfile` and `docker-compose.yml` predate
@@ -531,7 +532,8 @@ paths, so a container cannot load them from the registry as-is.
 
 **Out of scope:** MLflow server, Prometheus and Grafana services, `/metrics`,
 prediction logging, `/predict/batch`, ONNX, and registry mode inside the
-container.
+container. *(ADR-018 later lifted `/metrics` and prediction logging for monitoring
+M1; Prometheus and Grafana stay out until M2.)*
 
 **Known limitations:**
 - A bundle is a snapshot of one version: rolling back means re-exporting a
@@ -596,7 +598,8 @@ version floated unnoticed (CI ran 3.12.16, local 3.12.3).
 **Out of scope (each needs its own ADR):** deployment, pushing images to a
 registry, retraining or drift-triggered jobs, any access to the MLflow registry or
 `mlflow.db` from CI, scheduled runs, a Python version matrix, Codecov, and the
-monitoring stack.
+monitoring stack. *(ADR-018 added steps to the existing Docker job for the M1
+log and `/metrics`; job names are unchanged.)*
 
 **Known limitations:**
 - The workflow has been validated as YAML and every script and test it uses has
@@ -620,14 +623,17 @@ pulled them and their transitive trees (about 250 packages in total).
    remote. There was never a DVC ADR; the only mention was the data-layer line in
    the architecture diagram, which now says so. Re-adding DVC needs its own ADR.
 2. **Optional extras:** `onnx` (`onnx`, `onnxruntime`, `skl2onnx`; ADR-007 is
-   deferred) and `monitoring` (`prometheus-client`). Install with
-   `pip install -e ".[dev,onnx]"` when that stage starts.
+   deferred). Install with `pip install -e ".[dev,onnx]"` when that stage starts.
+   A `monitoring` extra (`prometheus-client`) was created here and removed by
+   ADR-018: `prometheus-client` is now a core dependency and in the `serving`
+   extra.
 3. **Kept:** `evidently`, imported by `src/tasks/evaluate_tasks.py`
    (`evidently_baseline_task`).
 4. **`requires-python = ">=3.12,<3.13"`.** Only 3.12 is tested; CI follows the
    latest 3.12 patch (ADR-016) and the reported numbers were produced on 3.12.3.
-5. The serving import closure is unchanged, so `requirements-serving.in` and the
-   lock are untouched.
+5. The serving import closure was unchanged at the time, so
+   `requirements-serving.in` and the lock were untouched. ADR-018 later added
+   `prometheus-client` to both.
 
 **Consequences:** a smaller dev install and a smaller dependency-resolution
 surface. `prometheus-client` and `tqdm` may still arrive as transitive
@@ -649,3 +655,63 @@ Every feature requires a hypothesis before implementation. Validate in EDA noteb
 | tfidf_subject_top100 | Sparse NLP features for content signal | Unvalidated |
 
 Update Status column in EDA notebook. Remove features that show no signal.
+
+*See ADR-018: `prometheus-client` moved into the core and `serving` dependencies and the `monitoring` extra was removed.*
+
+### ADR-018: Monitoring M1: prediction log and /metrics (approved and implemented; verified locally on 2026-12-03, CI run pending)
+Plan: `docs/plans/monitoring-m1.md` (source of truth for M1; M2 and M3 are outlined
+there and not approved).
+
+**Context:** ADR-006 already approves SQLite for prediction logging. ADR-015 and
+ADR-016 listed `/metrics`, prediction logging and the monitoring stack as out of
+scope for their stages. **This ADR lifts those items for M1 only** (log and
+`/metrics`); Prometheus, Grafana and the drift service stay out until M2 and M3.
+
+**Decisions:**
+1. **Synchronous insert in `/predict`**, not a queue and writer thread. One SQLite
+   connection per process (`check_same_thread=False`, `threading.Lock`), WAL,
+   `synchronous=NORMAL`, `busy_timeout=50` ms. Any exception is counted in
+   `prediction_log_failures_total{reason}` and the request still returns 200.
+   Reasons: `open` (path missing or unwritable; reopen at most every 30 s, never
+   per request; a skipped retry is not counted) and `write`. An unset
+   `PREDICTION_LOG_DB` means logging is off. The model load stays first at
+   startup and still aborts it; logging opens afterwards and can never abort it.
+2. **Schema** (`PRAGMA user_version = 1`): `ts_utc`, `model_version`, the 7
+   `BEHAVIORAL_FEATURES` (INTEGER, generated from the constant), `score`,
+   `flagged`, `sender_seen_in_training`, `latency_ms`. No sender, subject or hash
+   of either. `sender_seen_in_training` is logged because unseen senders get
+   `sender_frequency` 1, which collides with the rarest trained senders.
+3. **`/metrics`** is a plain route on a fresh registry per lifespan; labels are
+   route templates and status codes only. The metric list is in the plan.
+4. **Dependencies:** `prometheus-client` is a core dependency and in the `serving`
+   extra (and so in the serving lock); the `monitoring` extra (ADR-017) is removed.
+5. **Container:** the root filesystem stays read-only; the log lives on a Docker
+   named volume at `/predictions` (not a WSL bind mount: WAL is unreliable on
+   9p/drvfs). The image runs a single uvicorn worker.
+
+**Known limitations (accepted):**
+- **Residual privacy risk.** The 7 features include `sender_frequency` and
+  `sender_is_leadership`, so someone holding the 20k-row sender lookup could
+  sometimes match a near-unique frequency to a sender. The log is therefore
+  handled like the bundle: private, gitignored (`data/predictions.db*`), never in
+  an image or a CI artifact.
+- **No pruning** in M1; rows are about 100-150 bytes.
+- Counting only actual open attempts means a log that stays down for hours shows
+  a slow `open` failure count (one per 30 s of traffic), not one per dropped row.
+
+**Measured (this machine, `tmp_path` on the WSL ext4 disk, not a Docker volume):**
+insert latency over 1000 inserts, three runs: p50 0.02-0.03 ms, p99 0.12-0.53 ms
+(limit 5 ms), max about 20 ms (one slow insert per run, not investigated).
+
+**Verified locally on 2026-12-03 (reported by the user, plan section 8):** full
+suite 472 passed, coverage 95.41% (floor 90). Image built (127.9 s) with
+`/predictions` owned by uid 10001. Compose on `API_PORT=8001`: healthy; after 3
+predictions `api_requests_total{handler="/predict",status="200"}`,
+`predictions_total` and `prediction_log_written_total` were each 3.0,
+`model_info` carried the bundle sha256, the table columns matched the code with 3
+rows, and `id -u` was 10001. Failure mode with `PREDICTION_LOG_DB=/nonexistent/x.db`:
+`/predict` returned 200 and `prediction_log_failures_total{reason="open"}` was 1.0.
+`docker compose down` was clean.
+
+**Not yet verified:** the new steps in the CI Docker job (`docker compose config -q`,
+the log write check, the unwritable-path container) have not run on GitHub.

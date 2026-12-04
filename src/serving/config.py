@@ -38,3 +38,9 @@ SENDER_LOOKUP_PATH: Path = Path(
 FEATURES_PATH: Path = Path(
     os.environ.get("FEATURES_PATH", str(REPO_ROOT / "data/features/features.parquet"))
 )
+#: SQLite prediction log (ADR-018). Unset means logging is off. Relative paths are
+#: resolved against the repo root; the file holds features only and stays private.
+_PREDICTION_LOG_RAW: str | None = os.environ.get("PREDICTION_LOG_DB") or None
+PREDICTION_LOG_DB: Path | None = (
+    REPO_ROOT / _PREDICTION_LOG_RAW if _PREDICTION_LOG_RAW else None
+)

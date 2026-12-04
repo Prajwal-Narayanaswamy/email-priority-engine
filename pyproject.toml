@@ -33,6 +33,7 @@ dependencies = [
     # Serving
     "fastapi>=0.111.0",
     "uvicorn[standard]>=0.30.0",
+    "prometheus-client>=0.20.0",
 
     # Drift evaluation (src/tasks/evaluate_tasks.py)
     "evidently>=0.4.30",
@@ -48,10 +49,6 @@ onnx = [
     "onnxruntime>=1.18.0",
     "skl2onnx>=0.5.0",
 ]
-# Planned live-monitoring stage: NOT STARTED, nothing imports this yet.
-monitoring = [
-    "prometheus-client>=0.20.0",
-]
 # Runtime needs of the API in MODEL_SOURCE=bundle mode (no mlflow, no training
 # stack). The image installs a hashed, pinned lock compiled from this group.
 serving = [
@@ -66,6 +63,7 @@ serving = [
     "skops>=0.14.0,<1",
     "python-dotenv>=1.0.0",
     "pyyaml>=6.0",
+    "prometheus-client>=0.20.0",
 ]
 dev = [
     "pytest>=8.2.0",

@@ -7,6 +7,71 @@ Be specific. "Worked on features" is useless. "Ran feature_flow.py, got KeyError
 sender column, traced to ingest output missing sender_email field" is useful.
 ---
 
+### Session: 2026-12-03 (monitoring M1 implemented; verified locally, CI run pending)
+**Stage:** Monitoring, step M1 (plan: `docs/plans/monitoring-m1.md`, ADR-018) on
+`feature/monitoring-m1`. Code, tests, lock, Dockerfile, compose, CI steps and
+ADR-018 are written and committed locally. Not pushed (push command printed for the user).
+
+**Done:** `src/serving/prediction_log.py` and `metrics.py` (new); `/predict` logs
+synchronously and updates counters; `/metrics` route and request middleware;
+`bundle_sha256` on `ServingMetadata`; `PREDICTION_LOG_DB` in config;
+`prometheus-client` into core and the `serving` extra, `monitoring` extra removed;
+lock regenerated; `/predictions` directory, named volume `prediction_log`;
+smoke check extended; new steps in the existing Docker CI job (no job renamed).
+**Lock diff check:** exactly one added line, `+prometheus-client==0.26.0`, no
+removed lines, header unchanged, 31 to 32 packages.
+**Measured (plan stop condition):** insert latency, 1000 inserts, three runs: p99
+0.12-0.53 ms (limit 5 ms), p50 0.02-0.03 ms, max about 20 ms (one slow insert per
+run, not investigated). Local ext4 disk, not a Docker volume.
+**Verified in the agent session:** the six targeted test files (121 tests passed;
+then one smoke-check test was added and that file's 6 tests passed), black, ruff, isort.
+**Terminal verification (reported by the user, plan section 8, all passed):** full
+suite 472 passed, coverage 95.41% (floor 90); image built in 127.9 s,
+`/predictions` owned by 10001; compose on `API_PORT=8001` healthy, after 3 predicts
+`api_requests_total{handler="/predict",status="200"}`, `predictions_total` and
+`prediction_log_written_total` all 3.0, `model_info` with the bundle sha256, schema
+check True with 3 rows, `id -u` 10001; failure mode on 8002 with an unwritable path
+returned 200 and `reason="open"` 1.0; `docker compose down` clean.
+**Not verified:** the new CI Docker job steps have never run on GitHub (the YAML
+parses; shell quoting and the second container are untested there).
+
+**Decisions / deviations:** (1) The smoke check compares `predictions_total`
+before and after its one `/predict` (expects +1) instead of requiring the literal
+`predictions_total 1.0`; on a fresh container both are the same, and the live test
+server is shared by several tests. (2) `.gitignore` now ignores `data/predictions.db*`
+so `-wal` and `-shm` are covered. (3) A skipped retry inside the 30 s window is not
+counted as an `open` failure (ADR-018).
+**Docs finished after verification:** README "Monitoring, M1 only" section and
+roadmap rows; cross-reference lines in ADR-015/016/017; ADR-018 status updated.
+
+**Next session — first thing to do:**
+> Push `feature/monitoring-m1`, open the PR, and read the Docker job's new steps in
+> the CI log (compose config, log write check, unwritable-path container). After
+> the merge, update this log and delete the branch. Then decide on M2.
+
+---
+
+### Session: 2026-12-03 (monitoring M1 plan approved; PR #6 and branch protection recorded)
+**Stage:** Monitoring, step M1 (prediction logging and `/metrics`). Plan approved and
+saved as `docs/plans/monitoring-m1.md`; work is on `feature/monitoring-m1`, created
+from `main` at `c0f14fa`. Not pushed.
+
+**Reported by the user (not verified by me):**
+- PR #6 (`fix/ci-docker-static-checks`) is merged; the previous entry's "NOT pushed"
+  is out of date.
+- Branch protection is fixed: the stale required-check names were replaced and
+  required approvals are off.
+- CI is green on `main`.
+
+**Decisions:** see the plan, section "Approved decisions" (synchronous SQLite insert,
+`prometheus-client` into core and the `serving` extra, `sender_frequency` privacy
+risk accepted for ADR-018, unwritable-log-path CI step approved).
+
+**Next session — first thing to do:**
+> Continue M1 from the plan's section 6; the end-of-session entry replaces this one.
+
+---
+
 ### Session: 2026-12-01 (CI fix: static Docker checks failed on main after PR #5)
 **Stage:** One fix commit (`b0ba634`) on `fix/ci-docker-static-checks`, from `main`
 at `75a8262` (PR #5 merged). NOT pushed; the fix has not run on GitHub.

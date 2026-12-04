@@ -82,3 +82,14 @@ def test_main_exit_codes(live_url: str) -> None:
     assert check.main([live_url]) == 0
     assert check.main([f"http://127.0.0.1:{_free_port()}"]) == 1
     assert check.main([]) == 2
+
+
+def test_check_api_reports_a_counter_that_does_not_move(
+    live_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(check, "_predictions_total", lambda base: (5.0, "no series"))
+
+    failures = check.check_api(live_url)
+
+    assert any("predictions_total went 5.0 -> 5.0" in f for f in failures)
+    assert any("model_info" in f for f in failures)
