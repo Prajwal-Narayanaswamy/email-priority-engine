@@ -183,3 +183,13 @@ def test_dashboard_provider_path_is_the_compose_mount_target() -> None:
     assert targets["/etc/grafana/dashboards"] == "./grafana/dashboards"
     assert targets["/etc/grafana/provisioning"] == "./grafana/provisioning"
     assert provider["allowUiUpdates"] is False
+
+
+def test_ratio_panels_are_percent_from_zero_to_one() -> None:
+    panels = {p["title"]: p for p in _dashboard()["panels"]}
+    ratios = [t for t in panels if "Flagged rate" in t or "Unseen-sender rate" in t]
+    assert len(ratios) == 2
+    for title in ratios:
+        defaults = panels[title]["fieldConfig"]["defaults"]
+        assert defaults["unit"] == "percentunit", title
+        assert defaults["min"] == 0 and defaults["max"] == 1, title
