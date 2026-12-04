@@ -7,6 +7,43 @@ Be specific. "Worked on features" is useless. "Ran feature_flow.py, got KeyError
 sender column, traced to ingest output missing sender_email field" is useful.
 ---
 
+### Session: 2026-12-03 (monitoring M1 implemented; image, CI and container runs NOT verified)
+**Stage:** Monitoring, step M1 (plan: `docs/plans/monitoring-m1.md`, ADR-018) on
+`feature/monitoring-m1`. Code, tests, lock, Dockerfile, compose, CI steps and
+ADR-018 are written and committed locally. Not pushed.
+
+**Done:** `src/serving/prediction_log.py` and `metrics.py` (new); `/predict` logs
+synchronously and updates counters; `/metrics` route and request middleware;
+`bundle_sha256` on `ServingMetadata`; `PREDICTION_LOG_DB` in config;
+`prometheus-client` into core and the `serving` extra, `monitoring` extra removed;
+lock regenerated; `/predictions` directory, named volume `prediction_log`;
+smoke check extended; new steps in the existing Docker CI job (no job renamed).
+**Lock diff check:** exactly one added line, `+prometheus-client==0.26.0`, no
+removed lines, header unchanged, 31 to 32 packages.
+**Measured (plan stop condition):** insert latency, 1000 inserts, three runs: p99
+0.12-0.53 ms (limit 5 ms), p50 0.02-0.03 ms, max about 20 ms (one slow insert per
+run, not investigated). Local ext4 disk, not a Docker volume.
+**Verified in the agent session:** the six targeted test files (121 tests passed;
+then one smoke-check test was added and that file's 6 tests passed), black, ruff, isort.
+**Not verified:** full suite and coverage floor, `docker build`, the container
+writing the log on the named volume, `docker compose config -q`, the failure-mode
+container, and the CI Docker job's new steps (never run on GitHub).
+
+**Decisions / deviations:** (1) The smoke check compares `predictions_total`
+before and after its one `/predict` (expects +1) instead of requiring the literal
+`predictions_total 1.0`; on a fresh container both are the same, and the live test
+server is shared by several tests. (2) `.gitignore` now ignores `data/predictions.db*`
+so `-wal` and `-shm` are covered. (3) A skipped retry inside the 30 s window is not
+counted as an `open` failure (ADR-018).
+**Deferred until after your verification (plan section 6, item 13):** README
+monitoring section "M1 only" and the cross-reference lines in ADR-015/016/017.
+
+**Next session — first thing to do:**
+> Run the verification commands in plan section 8 on your terminal, paste the
+> output, then fix what breaks, finish the deferred docs and open the PR.
+
+---
+
 ### Session: 2026-12-03 (monitoring M1 plan approved; PR #6 and branch protection recorded)
 **Stage:** Monitoring, step M1 (prediction logging and `/metrics`). Plan approved and
 saved as `docs/plans/monitoring-m1.md`; work is on `feature/monitoring-m1`, created

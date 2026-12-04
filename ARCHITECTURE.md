@@ -620,14 +620,17 @@ pulled them and their transitive trees (about 250 packages in total).
    remote. There was never a DVC ADR; the only mention was the data-layer line in
    the architecture diagram, which now says so. Re-adding DVC needs its own ADR.
 2. **Optional extras:** `onnx` (`onnx`, `onnxruntime`, `skl2onnx`; ADR-007 is
-   deferred) and `monitoring` (`prometheus-client`). Install with
-   `pip install -e ".[dev,onnx]"` when that stage starts.
+   deferred). Install with `pip install -e ".[dev,onnx]"` when that stage starts.
+   A `monitoring` extra (`prometheus-client`) was created here and removed by
+   ADR-018: `prometheus-client` is now a core dependency and in the `serving`
+   extra.
 3. **Kept:** `evidently`, imported by `src/tasks/evaluate_tasks.py`
    (`evidently_baseline_task`).
 4. **`requires-python = ">=3.12,<3.13"`.** Only 3.12 is tested; CI follows the
    latest 3.12 patch (ADR-016) and the reported numbers were produced on 3.12.3.
-5. The serving import closure is unchanged, so `requirements-serving.in` and the
-   lock are untouched.
+5. The serving import closure was unchanged at the time, so
+   `requirements-serving.in` and the lock were untouched. ADR-018 later added
+   `prometheus-client` to both.
 
 **Consequences:** a smaller dev install and a smaller dependency-resolution
 surface. `prometheus-client` and `tqdm` may still arrive as transitive
@@ -649,3 +652,52 @@ Every feature requires a hypothesis before implementation. Validate in EDA noteb
 | tfidf_subject_top100 | Sparse NLP features for content signal | Unvalidated |
 
 Update Status column in EDA notebook. Remove features that show no signal.
+
+### ADR-018: Monitoring M1: prediction log and /metrics (approved; code written, image/CI/container runs NOT yet verified)
+Plan: `docs/plans/monitoring-m1.md` (source of truth for M1; M2 and M3 are outlined
+there and not approved).
+
+**Context:** ADR-006 already approves SQLite for prediction logging. ADR-015 and
+ADR-016 listed `/metrics`, prediction logging and the monitoring stack as out of
+scope for their stages. **This ADR lifts those items for M1 only** (log and
+`/metrics`); Prometheus, Grafana and the drift service stay out until M2 and M3.
+
+**Decisions:**
+1. **Synchronous insert in `/predict`**, not a queue and writer thread. One SQLite
+   connection per process (`check_same_thread=False`, `threading.Lock`), WAL,
+   `synchronous=NORMAL`, `busy_timeout=50` ms. Any exception is counted in
+   `prediction_log_failures_total{reason}` and the request still returns 200.
+   Reasons: `open` (path missing or unwritable; reopen at most every 30 s, never
+   per request; a skipped retry is not counted) and `write`. An unset
+   `PREDICTION_LOG_DB` means logging is off. The model load stays first at
+   startup and still aborts it; logging opens afterwards and can never abort it.
+2. **Schema** (`PRAGMA user_version = 1`): `ts_utc`, `model_version`, the 7
+   `BEHAVIORAL_FEATURES` (INTEGER, generated from the constant), `score`,
+   `flagged`, `sender_seen_in_training`, `latency_ms`. No sender, subject or hash
+   of either. `sender_seen_in_training` is logged because unseen senders get
+   `sender_frequency` 1, which collides with the rarest trained senders.
+3. **`/metrics`** is a plain route on a fresh registry per lifespan; labels are
+   route templates and status codes only. The metric list is in the plan.
+4. **Dependencies:** `prometheus-client` is a core dependency and in the `serving`
+   extra (and so in the serving lock); the `monitoring` extra (ADR-017) is removed.
+5. **Container:** the root filesystem stays read-only; the log lives on a Docker
+   named volume at `/predictions` (not a WSL bind mount: WAL is unreliable on
+   9p/drvfs). The image runs a single uvicorn worker.
+
+**Known limitations (accepted):**
+- **Residual privacy risk.** The 7 features include `sender_frequency` and
+  `sender_is_leadership`, so someone holding the 20k-row sender lookup could
+  sometimes match a near-unique frequency to a sender. The log is therefore
+  handled like the bundle: private, gitignored (`data/predictions.db*`), never in
+  an image or a CI artifact.
+- **No pruning** in M1; rows are about 100-150 bytes.
+- Counting only actual open attempts means a log that stays down for hours shows
+  a slow `open` failure count (one per 30 s of traffic), not one per dropped row.
+
+**Measured (this machine, `tmp_path` on the WSL ext4 disk, not a Docker volume):**
+insert latency over 1000 inserts, three runs: p50 0.02-0.03 ms, p99 0.12-0.53 ms
+(limit 5 ms), max about 20 ms (one slow insert per run, not investigated).
+
+**Not yet verified:** the image build, the container serving and writing the log
+on the named volume, the CI Docker job's new steps, and the failure-mode
+container. These are the verification commands in the plan (section 8).
