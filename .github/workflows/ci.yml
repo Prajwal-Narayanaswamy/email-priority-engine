@@ -85,6 +85,8 @@ jobs:
           python -m pip install --require-hashes -r requirements-serving.lock
           python -m pip install pytest
           pytest -q --noconftest tests/test_docker_files.py
+      - name: Validate docker-compose.yml
+        run: docker compose config -q
       - uses: docker/setup-buildx-action@v3
       - name: Build the serving image
         uses: docker/build-push-action@v6
@@ -111,6 +113,8 @@ jobs:
         run: |
           docker run -d --name api -p 127.0.0.1:8000:8000 \
             -v "$RUNNER_TEMP/out/bundle:/bundle:ro" \
+            -v predlog:/predictions \
+            -e PREDICTION_LOG_DB=/predictions/predictions.db \
             --read-only --tmpfs /tmp --cap-drop ALL \
             --security-opt no-new-privileges:true \
             --health-interval 3s --health-start-period 5s \
@@ -126,8 +130,30 @@ jobs:
           done
           echo "container is not healthy (last status: $status)"
           exit 1
-      - name: Check /health, /model-info and /predict
+      - name: Check /health, /model-info, /predict and /metrics
         run: python scripts/smoke_check_api.py http://127.0.0.1:8000
+      # The smoke check sent exactly one /predict, so the log must hold one row
+      # with exactly the columns the code defines (no sender or subject column).
+      - name: Check the prediction log was written
+        run: |
+          for _ in $(seq 1 10); do
+            curl -s http://127.0.0.1:8000/metrics \
+              | grep -Eq '^prediction_log_written_total [1-9]' && break
+            sleep 1
+          done
+          curl -s http://127.0.0.1:8000/metrics | grep '^prediction_log_written_total'
+          curl -s http://127.0.0.1:8000/metrics \
+            | grep -Eq '^prediction_log_written_total [1-9]'
+          docker exec api python -c "
+          import sqlite3
+          from src.serving.prediction_log import COLUMNS
+          con = sqlite3.connect('file:/predictions/predictions.db?mode=ro', uri=True)
+          cols = [r[1] for r in con.execute('PRAGMA table_info(predictions)')]
+          rows = con.execute('SELECT COUNT(*) FROM predictions').fetchone()[0]
+          print(cols, rows)
+          assert cols == list(COLUMNS), cols
+          assert rows == 1, rows
+          "
       - name: Check the container runs as non-root
         run: |
           configured=$(docker inspect -f '{{.Config.User}}' api)
@@ -135,6 +161,32 @@ jobs:
           echo "Config.User=$configured runtime uid=$actual"
           [ "$configured" = "10001:10001" ]
           [ "$actual" != "0" ]
+      # An unwritable log path must never break serving: /predict still answers
+      # 200 and the failure is counted.
+      - name: Start a second container with an unwritable log path
+        run: |
+          docker run -d --name api-nolog -p 127.0.0.1:8002:8000 \
+            -v "$RUNNER_TEMP/out/bundle:/bundle:ro" \
+            -e PREDICTION_LOG_DB=/nonexistent/x.db \
+            --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            email-priority-api:ci
+          for _ in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8002/health && break
+            sleep 2
+          done
+      - name: Check /predict still works and the open failure is counted
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+            -H 'Content-Type: application/json' \
+            -d '{"from": "a@b.com", "subject": "hi", "date": "2001-09-14 14:05:43-07:00"}' \
+            http://127.0.0.1:8002/predict)
+          echo "predict status $code"
+          [ "$code" = 200 ]
+          curl -s http://127.0.0.1:8002/metrics \
+            | grep -E '^prediction_log_failures_total\{reason="open"\} [1-9]'
       - name: Container logs
         if: always()
-        run: docker logs api || true
+        run: |
+          docker logs api || true
+          docker logs api-nolog || true
