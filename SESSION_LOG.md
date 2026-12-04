@@ -7,10 +7,10 @@ Be specific. "Worked on features" is useless. "Ran feature_flow.py, got KeyError
 sender column, traced to ingest output missing sender_email field" is useful.
 ---
 
-### Session: 2026-12-03 (monitoring M1 implemented; image, CI and container runs NOT verified)
+### Session: 2026-12-03 (monitoring M1 implemented; verified locally, CI run pending)
 **Stage:** Monitoring, step M1 (plan: `docs/plans/monitoring-m1.md`, ADR-018) on
 `feature/monitoring-m1`. Code, tests, lock, Dockerfile, compose, CI steps and
-ADR-018 are written and committed locally. Not pushed.
+ADR-018 are written and committed locally. Not pushed (push command printed for the user).
 
 **Done:** `src/serving/prediction_log.py` and `metrics.py` (new); `/predict` logs
 synchronously and updates counters; `/metrics` route and request middleware;
@@ -25,9 +25,15 @@ removed lines, header unchanged, 31 to 32 packages.
 run, not investigated). Local ext4 disk, not a Docker volume.
 **Verified in the agent session:** the six targeted test files (121 tests passed;
 then one smoke-check test was added and that file's 6 tests passed), black, ruff, isort.
-**Not verified:** full suite and coverage floor, `docker build`, the container
-writing the log on the named volume, `docker compose config -q`, the failure-mode
-container, and the CI Docker job's new steps (never run on GitHub).
+**Terminal verification (reported by the user, plan section 8, all passed):** full
+suite 472 passed, coverage 95.41% (floor 90); image built in 127.9 s,
+`/predictions` owned by 10001; compose on `API_PORT=8001` healthy, after 3 predicts
+`api_requests_total{handler="/predict",status="200"}`, `predictions_total` and
+`prediction_log_written_total` all 3.0, `model_info` with the bundle sha256, schema
+check True with 3 rows, `id -u` 10001; failure mode on 8002 with an unwritable path
+returned 200 and `reason="open"` 1.0; `docker compose down` clean.
+**Not verified:** the new CI Docker job steps have never run on GitHub (the YAML
+parses; shell quoting and the second container are untested there).
 
 **Decisions / deviations:** (1) The smoke check compares `predictions_total`
 before and after its one `/predict` (expects +1) instead of requiring the literal
@@ -35,12 +41,13 @@ before and after its one `/predict` (expects +1) instead of requiring the litera
 server is shared by several tests. (2) `.gitignore` now ignores `data/predictions.db*`
 so `-wal` and `-shm` are covered. (3) A skipped retry inside the 30 s window is not
 counted as an `open` failure (ADR-018).
-**Deferred until after your verification (plan section 6, item 13):** README
-monitoring section "M1 only" and the cross-reference lines in ADR-015/016/017.
+**Docs finished after verification:** README "Monitoring, M1 only" section and
+roadmap rows; cross-reference lines in ADR-015/016/017; ADR-018 status updated.
 
 **Next session — first thing to do:**
-> Run the verification commands in plan section 8 on your terminal, paste the
-> output, then fix what breaks, finish the deferred docs and open the PR.
+> Push `feature/monitoring-m1`, open the PR, and read the Docker job's new steps in
+> the CI log (compose config, log write check, unwritable-path container). After
+> the merge, update this log and delete the branch. Then decide on M2.
 
 ---
 

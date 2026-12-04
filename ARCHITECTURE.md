@@ -453,6 +453,7 @@ and departs from the architecture diagram above:
 
 **Out of scope for this pass:** Docker, `/predict/batch`, `/metrics`, SQLite
 prediction logging and ONNX. Each needs its own approval.
+*(ADR-018 later lifted `/metrics` and prediction logging for monitoring M1.)*
 
 ### ADR-015: Serving image and model bundle (approved; bundle code implemented; Dockerfile, compose and lock written; image built and verified 2026-11-17)
 **Context:** The existing `docker/api/Dockerfile` and `docker-compose.yml` predate
@@ -531,7 +532,8 @@ paths, so a container cannot load them from the registry as-is.
 
 **Out of scope:** MLflow server, Prometheus and Grafana services, `/metrics`,
 prediction logging, `/predict/batch`, ONNX, and registry mode inside the
-container.
+container. *(ADR-018 later lifted `/metrics` and prediction logging for monitoring
+M1; Prometheus and Grafana stay out until M2.)*
 
 **Known limitations:**
 - A bundle is a snapshot of one version: rolling back means re-exporting a
@@ -596,7 +598,8 @@ version floated unnoticed (CI ran 3.12.16, local 3.12.3).
 **Out of scope (each needs its own ADR):** deployment, pushing images to a
 registry, retraining or drift-triggered jobs, any access to the MLflow registry or
 `mlflow.db` from CI, scheduled runs, a Python version matrix, Codecov, and the
-monitoring stack.
+monitoring stack. *(ADR-018 added steps to the existing Docker job for the M1
+log and `/metrics`; job names are unchanged.)*
 
 **Known limitations:**
 - The workflow has been validated as YAML and every script and test it uses has
@@ -653,7 +656,9 @@ Every feature requires a hypothesis before implementation. Validate in EDA noteb
 
 Update Status column in EDA notebook. Remove features that show no signal.
 
-### ADR-018: Monitoring M1: prediction log and /metrics (approved; code written, image/CI/container runs NOT yet verified)
+*See ADR-018: `prometheus-client` moved into the core and `serving` dependencies and the `monitoring` extra was removed.*
+
+### ADR-018: Monitoring M1: prediction log and /metrics (approved and implemented; verified locally on 2026-12-03, CI run pending)
 Plan: `docs/plans/monitoring-m1.md` (source of truth for M1; M2 and M3 are outlined
 there and not approved).
 
@@ -698,6 +703,15 @@ scope for their stages. **This ADR lifts those items for M1 only** (log and
 insert latency over 1000 inserts, three runs: p50 0.02-0.03 ms, p99 0.12-0.53 ms
 (limit 5 ms), max about 20 ms (one slow insert per run, not investigated).
 
-**Not yet verified:** the image build, the container serving and writing the log
-on the named volume, the CI Docker job's new steps, and the failure-mode
-container. These are the verification commands in the plan (section 8).
+**Verified locally on 2026-12-03 (reported by the user, plan section 8):** full
+suite 472 passed, coverage 95.41% (floor 90). Image built (127.9 s) with
+`/predictions` owned by uid 10001. Compose on `API_PORT=8001`: healthy; after 3
+predictions `api_requests_total{handler="/predict",status="200"}`,
+`predictions_total` and `prediction_log_written_total` were each 3.0,
+`model_info` carried the bundle sha256, the table columns matched the code with 3
+rows, and `id -u` was 10001. Failure mode with `PREDICTION_LOG_DB=/nonexistent/x.db`:
+`/predict` returned 200 and `prediction_log_failures_total{reason="open"}` was 1.0.
+`docker compose down` was clean.
+
+**Not yet verified:** the new steps in the CI Docker job (`docker compose config -q`,
+the log write check, the unwritable-path container) have not run on GitHub.
