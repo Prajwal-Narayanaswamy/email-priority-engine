@@ -1,19 +1,24 @@
-"""FastAPI app: /health, /predict, /model-info for the ADR-013 reference model."""
+"""FastAPI app: /health, /predict, /model-info, /metrics (ADR-013 reference model)."""
 
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
+from prometheus_client import CONTENT_TYPE_LATEST
 
 from src.features.columns import BEHAVIORAL_FEATURES
 from src.serving import bundle, config, versions
 from src.serving.lookup import load_lookup
 from src.serving.metadata import ServingMetadata, ServingStartupError
+from src.serving.metrics import UNMATCHED_HANDLER, Metrics
+from src.serving.prediction_log import PredictionLog, PredictionRecord
 from src.serving.predictor import (
     CAVEATS,
     PREDICT_NOTE,
@@ -91,13 +96,46 @@ def build_predictor() -> Predictor:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Build the predictor once at startup; any failure aborts startup."""
+    """Build the predictor once at startup; any model failure aborts startup.
+
+    The prediction log is opened afterwards and can never abort startup.
+    """
     if getattr(app.state, "predictor", None) is None:
         app.state.predictor = build_predictor()
-    yield
+    metrics = Metrics(
+        app.state.predictor.metadata, log_enabled=config.PREDICTION_LOG_DB is not None
+    )
+    log = PredictionLog(config.PREDICTION_LOG_DB, on_failure=metrics.log_failure)
+    log.open()
+    app.state.metrics = metrics
+    app.state.prediction_log = log
+    try:
+        yield
+    finally:
+        log.close()
 
 
 app = FastAPI(title="Email Priority Reference API", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def count_requests(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """Count requests and durations by route template; /metrics is excluded."""
+    metrics: Metrics | None = getattr(request.app.state, "metrics", None)
+    if metrics is None or request.url.path == "/metrics":
+        return await call_next(request)
+    start = time.perf_counter()
+    status = 500  # an exception is counted as 500 before it is re-raised
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        route = request.scope.get("route")
+        handler = getattr(route, "path", None) or UNMATCHED_HANDLER
+        metrics.observe_request(handler, status, time.perf_counter() - start)
 
 
 def _predictor(request: Request) -> Predictor:
@@ -122,9 +160,31 @@ def health(request: Request) -> HealthOut:
 def predict(email: EmailIn, request: Request) -> PredictionOut:
     """Score one email with the reference model."""
     predictor = _predictor(request)
+    ts_utc = datetime.now(UTC).isoformat(timespec="milliseconds")
+    start = time.perf_counter()
     score, flagged, seen, features = predictor.predict(
         email.sender, email.subject, email.date
     )
+    latency_ms = (time.perf_counter() - start) * 1000
+    metrics: Metrics = request.app.state.metrics
+    metrics.observe_prediction(score, flagged, seen)
+    try:
+        written = request.app.state.prediction_log.record(
+            PredictionRecord(
+                ts_utc=ts_utc,
+                model_version=predictor.model_version,
+                features=features,
+                score=score,
+                flagged=flagged,
+                sender_seen_in_training=seen,
+                latency_ms=latency_ms,
+            )
+        )
+        if written:
+            metrics.log_written.inc()
+    except Exception:  # noqa: BLE001 - a logging bug must not fail the request
+        logger.exception("prediction logging failed")
+        metrics.log_failure("write")
     return PredictionOut(
         score=score,
         flagged=flagged,
@@ -159,3 +219,12 @@ def model_info(request: Request) -> ModelInfoOut:
         caveats=CAVEATS,
         sender_frequency_note=SENDER_FREQUENCY_NOTE,
     )
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics_endpoint(request: Request) -> Response:
+    """Prometheus text exposition (a plain route, so no 307 redirect)."""
+    metrics: Metrics | None = getattr(request.app.state, "metrics", None)
+    if metrics is None:
+        raise HTTPException(status_code=503, detail="metrics not ready")
+    return Response(metrics.render(), media_type=CONTENT_TYPE_LATEST)

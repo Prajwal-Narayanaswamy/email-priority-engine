@@ -196,6 +196,7 @@ def load_bundle_metadata(bundle_dir: Path) -> ServingMetadata:
         lookup_sha256=tags["lookup_sha256"],
         tags={str(k): str(v) for k, v in tags.items()},
         bundle_versions=_library_versions(document),
+        bundle_sha256=file_sha256(bundle_dir / MANIFEST_FILE),
     )
     if document.get("lookup_sha256") != metadata.lookup_sha256:
         raise ServingStartupError(

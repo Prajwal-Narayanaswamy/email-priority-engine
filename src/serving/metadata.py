@@ -34,6 +34,8 @@ class ServingMetadata:
     tags: dict[str, str]
     #: Library versions the bundle was exported with (None for registry mode).
     bundle_versions: dict[str, str] | None = field(default=None, compare=False)
+    #: sha256 of the bundle's manifest.json (None for registry mode).
+    bundle_sha256: str | None = field(default=None, compare=False)
 
     @property
     def model_uri(self) -> str:
