@@ -193,3 +193,20 @@ def test_ratio_panels_are_percent_from_zero_to_one() -> None:
         defaults = panels[title]["fieldConfig"]["defaults"]
         assert defaults["unit"] == "percentunit", title
         assert defaults["min"] == 0 and defaults["max"] == 1, title
+
+
+def test_request_rate_panel_excludes_docker_health_checks() -> None:
+    panel = next(p for p in _dashboard()["panels"] if "Request rate" in p["title"])
+    (target,) = panel["targets"]
+    assert 'handler!="/health"' in target["expr"]
+    assert "excluding /health" in panel["title"]
+    # The error and latency panels are not filtered: only the rate panel is.
+    errors = next(
+        p for p in _dashboard()["panels"] if "Errors per second" in p["title"]
+    )
+    assert all("handler!=" not in t["expr"] for t in errors["targets"])
+
+
+def test_score_quantiles_axis_tops_out_at_one() -> None:
+    panel = next(p for p in _dashboard()["panels"] if "quantiles" in p["title"])
+    assert panel["fieldConfig"]["defaults"]["max"] == 1
