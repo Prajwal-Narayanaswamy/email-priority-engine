@@ -682,7 +682,10 @@ scope for their stages. **This ADR lifts those items for M1 only** (log and
    of either. `sender_seen_in_training` is logged because unseen senders get
    `sender_frequency` 1, which collides with the rarest trained senders.
 3. **`/metrics`** is a plain route on a fresh registry per lifespan; labels are
-   route templates and status codes only. The metric list is in the plan.
+   route templates and status codes only. The metric list is in the plan. Request series
+   for every known route template (and `unmatched`) at status 200, 404, 422 and 500
+   are created at 0 at startup, so the first burst after a restart is visible to
+   `rate()` (found in M2 verification: lazily created series gave an empty p95 panel).
 4. **Dependencies:** `prometheus-client` is a core dependency and in the `serving`
    extra (and so in the serving lock); the `monitoring` extra (ADR-017) is removed.
 5. **Container:** the root filesystem stays read-only; the log lives on a Docker

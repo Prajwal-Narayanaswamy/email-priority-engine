@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.routing import APIRoute
 from prometheus_client import CONTENT_TYPE_LATEST
 
 from src.features.columns import BEHAVIORAL_FEATURES
@@ -94,6 +95,15 @@ def build_predictor() -> Predictor:
     return Predictor(model, metadata, lookup)
 
 
+def _route_templates(application: FastAPI) -> list[str]:
+    """Route templates the middleware can label requests with (no /metrics)."""
+    return sorted(
+        route.path
+        for route in application.routes
+        if isinstance(route, APIRoute) and route.path != "/metrics"
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Build the predictor once at startup; any model failure aborts startup.
@@ -103,7 +113,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if getattr(app.state, "predictor", None) is None:
         app.state.predictor = build_predictor()
     metrics = Metrics(
-        app.state.predictor.metadata, log_enabled=config.PREDICTION_LOG_DB is not None
+        app.state.predictor.metadata,
+        log_enabled=config.PREDICTION_LOG_DB is not None,
+        handlers=_route_templates(app),
     )
     log = PredictionLog(config.PREDICTION_LOG_DB, on_failure=metrics.log_failure)
     log.open()

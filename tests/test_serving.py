@@ -377,3 +377,23 @@ def test_shutdown_closes_the_log_connection(
         assert log._conn is None
     finally:
         app.state.predictor = None
+
+
+def test_a_fresh_app_already_lists_the_route_series_at_zero(client: TestClient) -> None:
+    text = client.get("/metrics").text
+    for handler in ("/health", "/model-info", "/predict", "unmatched"):
+        assert f'api_request_duration_seconds_count{{handler="{handler}"}} 0.0' in text
+        for status in (200, 404, 422, 500):
+            series = f'api_requests_total{{handler="{handler}",status="{status}"}} 0.0'
+            assert series in text, series
+    # Documentation routes and /metrics itself are not handlers.
+    assert 'handler="/metrics"' not in text
+    assert 'handler="/openapi.json"' not in text and 'handler="/docs"' not in text
+
+
+def test_first_burst_is_counted_on_top_of_the_zero_series(client: TestClient) -> None:
+    for _ in range(5):
+        assert client.post("/predict", json=BODY).status_code == 200
+    text = client.get("/metrics").text
+    assert 'api_requests_total{handler="/predict",status="200"} 5.0' in text
+    assert 'api_request_duration_seconds_count{handler="/predict"} 5.0' in text
