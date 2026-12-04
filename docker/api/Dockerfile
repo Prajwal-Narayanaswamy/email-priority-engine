@@ -21,6 +21,11 @@ RUN groupadd --gid 10001 app \
     && useradd --uid 10001 --gid 10001 --no-create-home \
         --shell /usr/sbin/nologin app
 
+# The prediction log (ADR-018). The root filesystem stays read-only at run time;
+# SQLite WAL needs -wal and -shm files beside the database, so compose mounts a
+# writable named volume here. A fresh volume inherits this ownership.
+RUN mkdir /predictions && chown 10001:10001 /predictions
+
 WORKDIR /app
 
 # Hashed, pinned lock compiled from requirements-serving.in (see its header).
@@ -43,4 +48,5 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
 
+# One worker only: in-process metrics and the single log connection depend on it.
 CMD ["uvicorn", "src.serving.app:app", "--host", "0.0.0.0", "--port", "8000"]

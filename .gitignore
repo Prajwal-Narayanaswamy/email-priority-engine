@@ -13,7 +13,7 @@ data/raw/
 data/processed/
 data/features/
 data/reference/
-data/predictions.db
+data/predictions.db*
 
 # Models — tracked by DVC or MLflow, not git
 models/

@@ -22,9 +22,15 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # Named volume, not a WSL bind mount: SQLite WAL is unreliable on 9p/drvfs.
+      # Holds the prediction log (features only, private; ADR-018).
+      - type: volume
+        source: prediction_log
+        target: /predictions
     environment:
       MODEL_SOURCE: bundle
       MODEL_BUNDLE_DIR: /bundle
+      PREDICTION_LOG_DB: /predictions/predictions.db
     read_only: true
     tmpfs:
       - /tmp
@@ -43,3 +49,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 40s
+
+volumes:
+  prediction_log:
