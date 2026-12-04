@@ -7,6 +7,27 @@ Be specific. "Worked on features" is useless. "Ran feature_flow.py, got KeyError
 sender column, traced to ingest output missing sender_email field" is useful.
 ---
 
+### Session: 2026-12-03 (monitoring M1 plan approved; PR #6 and branch protection recorded)
+**Stage:** Monitoring, step M1 (prediction logging and `/metrics`). Plan approved and
+saved as `docs/plans/monitoring-m1.md`; work is on `feature/monitoring-m1`, created
+from `main` at `c0f14fa`. Not pushed.
+
+**Reported by the user (not verified by me):**
+- PR #6 (`fix/ci-docker-static-checks`) is merged; the previous entry's "NOT pushed"
+  is out of date.
+- Branch protection is fixed: the stale required-check names were replaced and
+  required approvals are off.
+- CI is green on `main`.
+
+**Decisions:** see the plan, section "Approved decisions" (synchronous SQLite insert,
+`prometheus-client` into core and the `serving` extra, `sender_frequency` privacy
+risk accepted for ADR-018, unwritable-log-path CI step approved).
+
+**Next session — first thing to do:**
+> Continue M1 from the plan's section 6; the end-of-session entry replaces this one.
+
+---
+
 ### Session: 2026-12-01 (CI fix: static Docker checks failed on main after PR #5)
 **Stage:** One fix commit (`b0ba634`) on `fix/ci-docker-static-checks`, from `main`
 at `75a8262` (PR #5 merged). NOT pushed; the fix has not run on GitHub.
