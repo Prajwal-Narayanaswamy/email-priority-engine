@@ -23,9 +23,18 @@ line 90 updated after verification; image tags `prom/prometheus:v3.16.0` and
 check for 9090 and 3000 has not been reported; both ports stay overridable.
 Other: `docs/plans/monitoring-m1.md` mode changed from 755 to 644 (mode only).
 
+**Status (end of agent session, before your terminal verification):** compose
+profile `monitoring` (prometheus v3.16.0, grafana 13.3.2), Prometheus config
+(`api:8000`, 15 s, 7 d retention), Grafana provisioning, a 10-panel dashboard, tests
+(145 passed across the targeted files, black/ruff/isort clean) and the new CI steps
+(promtool, `compose --profile monitoring config -q`, e2e target-up) are written and
+committed. NOT run: any Docker command, the new CI steps, the full suite. Plan
+section 7 lists the verification; README, ADR-018 M2 section, AGENTS.md line 90 and
+the final log entry wait for those results (plan section 8).
+
 **Next session — first thing to do:**
-> Continue M2 from the plan's "Implementation order"; the end-of-session entry
-> replaces this one.
+> Paste the plan section 7 results (steps 1 to 13), fix what breaks, then write the
+> docs in plan section 8 and open the PR.
 
 ---
 
