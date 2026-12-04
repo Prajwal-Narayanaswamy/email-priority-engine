@@ -7,6 +7,28 @@ Be specific. "Worked on features" is useless. "Ran feature_flow.py, got KeyError
 sender column, traced to ingest output missing sender_email field" is useful.
 ---
 
+### Session: 2026-12-03 (monitoring M2 plan approved; M1 merge recorded)
+**Stage:** Monitoring, step M2 (Prometheus and Grafana as compose profile
+`monitoring`). Plan approved and saved as `docs/plans/monitoring-m2.md`; work is on
+`feature/monitoring-m2`, created from `main` at `674f940`. Not pushed.
+
+**Reported by the user (not verified by me):** PR #7 (monitoring M1) is merged with
+all CI checks green, so M1's "CI run pending" is closed. `feature/monitoring-m1` is
+already gone from the local clone (`git branch --merged main` listed only `main`
+and the M2 branch).
+
+**Decisions:** see the plan's "Approved decisions": e2e CI check added; AGENTS.md
+line 90 updated after verification; image tags `prom/prometheus:v3.16.0` and
+`grafana/grafana:13.3.2`; screenshot stays local until after M3. The Windows port
+check for 9090 and 3000 has not been reported; both ports stay overridable.
+Other: `docs/plans/monitoring-m1.md` mode changed from 755 to 644 (mode only).
+
+**Next session — first thing to do:**
+> Continue M2 from the plan's "Implementation order"; the end-of-session entry
+> replaces this one.
+
+---
+
 ### Session: 2026-12-03 (monitoring M1 implemented; verified locally, CI run pending)
 **Stage:** Monitoring, step M1 (plan: `docs/plans/monitoring-m1.md`, ADR-018) on
 `feature/monitoring-m1`. Code, tests, lock, Dockerfile, compose, CI steps and
