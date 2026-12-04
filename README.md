@@ -159,8 +159,8 @@ urgency predictor. What exists (ADR-014):
   threshold, a stale lookup or a hash mismatch stops the service with a specific
   message. There is no fallback to loading by run ID.
 
-Not built: `/predict/batch`. Prediction logging and `/metrics` exist as monitoring
-M1 (below).
+Not built: `/predict/batch`. Prediction logging, `/metrics` and the Prometheus and
+Grafana profile exist as monitoring M1 and M2 (below).
 
 ### Commands
 
@@ -202,11 +202,12 @@ If an empty root-owned `serving_bundle/` appears (Docker Desktop on WSL can crea
 it when the bundle is missing; `create_host_path: false` does not prevent it),
 remove it with `sudo rm -rf serving_bundle` and re-export.
 
-### Monitoring, M1 only (ADR-018)
+### Monitoring, M1 and M2 (ADR-018)
 
-Only the first monitoring step exists: the API writes each prediction to a local
-SQLite log and serves Prometheus metrics at `/metrics`. Prometheus, Grafana and
-the drift service are **NOT STARTED** (plan: `docs/plans/monitoring-m1.md`).
+Two monitoring steps exist. **M1:** the API writes each prediction to a local
+SQLite log and serves Prometheus metrics at `/metrics`. **M2:** an optional compose
+profile `monitoring` runs Prometheus and Grafana with one provisioned dashboard.
+The drift service and the traffic simulator (M3) are **NOT STARTED**.
 
 - **The log** holds the 7 model features, the score, `flagged`, whether the sender
   was seen in training, the model version and the model latency. It holds no
@@ -219,24 +220,79 @@ the drift service are **NOT STARTED** (plan: `docs/plans/monitoring-m1.md`).
 - **In compose** the log is `/predictions/predictions.db` on the named volume
   `prediction_log` (the root filesystem stays read-only; not a bind mount because
   SQLite WAL is unreliable on WSL drives). The image runs one worker.
+- **The profile** adds `prometheus` (`v3.16.0`, 127.0.0.1:9090, 15 s scrape of
+  `api:8000`, 7-day retention) and `grafana` (`13.3.2`, 127.0.0.1:3000). Override
+  the host ports with `PROMETHEUS_PORT` and `GRAFANA_PORT`. `docker compose up -d
+  api` starts neither. The dashboard says "reference model" (ADR-013): request
+  rate, errors, `/predict` latency, the score distribution against the threshold,
+  flagged rate, unseen-sender rate and log failures. It shows no F1 or accuracy.
 - **Outside Docker** set `PREDICTION_LOG_DB` (`.env.example` suggests
   `data/predictions.db`).
 
-```bash
-API_PORT=8001 docker compose up -d     # port 8000 may be taken on your machine
-curl -s -X POST localhost:8001/predict -H 'Content-Type: application/json' \
-  -d '{"from": "someone@example.com", "subject": "test?", "date": "2001-09-14 14:05:43-07:00"}'
-curl -s localhost:8001/metrics | grep -E '^(api_requests_total|predictions_total|prediction_log_written_total|model_info)'
-docker compose exec api python -c "import sqlite3; c = sqlite3.connect('file:/predictions/predictions.db?mode=ro', uri=True); print(c.execute('SELECT COUNT(*) FROM predictions').fetchone())"
-docker compose down                    # keeps the volume; the log survives
-```
+**Run it.** Port 8000 may be taken on your machine (it was here), so these steps
+use 8001.
 
-Verified locally on 2026-12-03 (`API_PORT=8001`): after 3 predictions the metrics
-showed 3 requests, 3 predictions and 3 log rows written, the table columns matched
-the code, the container ran as uid 10001, and with an unwritable log path
-`/predict` still returned 200 with `reason="open"` counted. The new CI steps have
-not run on GitHub yet. Insert latency on a local disk was p99 0.12-0.53 ms; no
-pruning exists, so the log grows without bound.
+1. Export the bundle (`python -m scripts.export_model_bundle`) and create `.env`
+   with **only these two lines**, using an editor so the password stays out of your
+   shell history:
+
+   ```
+   API_PORT=8001
+   GRAFANA_ADMIN_PASSWORD=<choose one>
+   ```
+
+   Do not copy `.env.example` to `.env`: `src/serving/config.py` loads `.env`, so
+   example values such as `MODEL_SOURCE=registry` would then apply to local runs
+   and tests. Grafana has no default password and refuses to start without one.
+   It applies the password only when it first creates its database, so changing
+   `.env` later does not change an existing `grafana_data` volume.
+2. Start everything and wait for the health checks:
+
+   ```bash
+   docker compose --profile monitoring up -d --wait
+   ```
+
+3. Send some traffic (synthetic bodies only), then look:
+
+   ```bash
+   for i in $(seq 1 30); do curl -s -o /dev/null -X POST localhost:8001/predict \
+     -H 'Content-Type: application/json' \
+     -d "{\"from\": \"someone@example.com\", \"subject\": \"test $i?\", \"date\": \"2001-09-14 14:05:43-07:00\"}"; done
+   curl -s localhost:8001/metrics | grep -E '^(api_requests_total|predictions_total|prediction_log_written_total|model_info)'
+   curl -s localhost:9090/api/v1/targets | python3 -c "import sys,json; [print(t['scrapeUrl'], t['health']) for t in json.load(sys.stdin)['data']['activeTargets']]"
+   curl -s 'localhost:9090/api/v1/query?query=predictions_total'
+   ```
+
+   Open `http://localhost:3000/d/email-priority-reference-model` and log in as
+   `admin` with the password from `.env`.
+4. `docker compose --profile monitoring down` stops everything and keeps the
+   volumes (the log, Prometheus history and Grafana data survive).
+
+**Range queries need `curl -g`.** Prometheus queries with brackets, such as
+`rate(...[5m])`, contain `[`, `]` and `{`, `}`, which curl treats as URL globs. Under
+`-s` curl then exits without printing anything. Use `-g` (`curl -sg '...[5m]'`) or
+URL-encode the query (`curl -sG localhost:9090/api/v1/query --data-urlencode
+'query=rate(api_requests_total[5m])'`).
+
+**Verified locally on 2026-12-03 (`API_PORT=8001`, results reported by the
+maintainer):**
+- M1: after 3 predictions the metrics showed 3 requests, 3 predictions and 3 log
+  rows written, the table columns matched the code, the container ran as uid
+  10001, and with an unwritable log path `/predict` still returned 200 with
+  `reason="open"` counted. Insert latency on a local disk was p99 0.12-0.53 ms.
+  The M1 CI steps ran in PR #7 with all checks green.
+- M2: `up api` starts only `api`; the Prometheus target is up at
+  `http://api:8000/metrics` and `predictions_total` was 30 after 30 predictions;
+  `promtool` passed; with the API stopped the target showed `down`. Grafana
+  returned 401 without credentials and 200 with, the dashboard was provisioned
+  with 10 panels, the datasource health was OK and provisioning logged no errors.
+  Prometheus data survived `down` and `up`.
+
+**Limits.** The log and the time series have no pruning beyond Prometheus's 7-day
+retention, so the log grows without bound. Grafana runs as `472:0` (its image's
+default user and root group). There is no TLS and no alerting. Score quantiles come
+from histogram buckets and are coarse at low traffic. The new CI steps for M2
+(profile config, promtool, Prometheus target-up) have not run on GitHub yet.
 
 ### What the serving API does, and does not, guarantee
 
@@ -288,8 +344,9 @@ Branch protection on `main` is set by hand (Settings, Branches):
 | Serving API | **Built:** registry-backed, versioned lookup, parity-tested; `/metrics` and prediction logging are M1 (below); no batch endpoint |
 | Docker image | **BUILT** (hashed lock, non-root, read-only, verified bundle) |
 | CI (lint, tests, container smoke test) | **WRITTEN**, first GitHub run pending |
-| Live monitoring, M1 (prediction log, `/metrics`) | **BUILT**, verified locally, CI run pending |
-| Live monitoring, M2 (Prometheus, Grafana) and M3 (drift service, simulator) | **NOT STARTED** |
+| Live monitoring, M1 (prediction log, `/metrics`) | **BUILT**, merged (PR #7), CI green as reported |
+| Live monitoring, M2 (Prometheus, Grafana profile, one dashboard) | **BUILT**, verified locally, CI run pending |
+| Live monitoring, M3 (drift service, traffic simulator) | **NOT STARTED** |
 | Automated retraining/promotion/deployment | **NOT STARTED** |
 | ONNX export and runtime validation | **NOT STARTED** |
 

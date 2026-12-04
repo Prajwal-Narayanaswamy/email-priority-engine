@@ -55,7 +55,7 @@ leaving the machine.
 │    → Alert threshold: drift in >20% of features                │
 │                                                                 │
 │  Prometheus scrapes /metrics every 15s                          │
-│  Grafana dashboard: latency, volume, drift score, model version │
+│  Grafana dashboard (M2): latency, volume, score, model version  │
 └─────────────────────────────────────────────────────────────────┘
                           ↓
 ┌─────────────────────────────────────────────────────────────────┐
@@ -453,7 +453,8 @@ and departs from the architecture diagram above:
 
 **Out of scope for this pass:** Docker, `/predict/batch`, `/metrics`, SQLite
 prediction logging and ONNX. Each needs its own approval.
-*(ADR-018 later lifted `/metrics` and prediction logging for monitoring M1.)*
+*(ADR-018 later lifted `/metrics` and prediction logging for monitoring M1 and added the
+`monitoring` compose profile in M2.)*
 
 ### ADR-015: Serving image and model bundle (approved; bundle code implemented; Dockerfile, compose and lock written; image built and verified 2026-11-17)
 **Context:** The existing `docker/api/Dockerfile` and `docker-compose.yml` predate
@@ -533,7 +534,7 @@ paths, so a container cannot load them from the registry as-is.
 **Out of scope:** MLflow server, Prometheus and Grafana services, `/metrics`,
 prediction logging, `/predict/batch`, ONNX, and registry mode inside the
 container. *(ADR-018 later lifted `/metrics` and prediction logging for monitoring
-M1; Prometheus and Grafana stay out until M2.)*
+M1, and added Prometheus and Grafana as the `monitoring` compose profile in M2.)*
 
 **Known limitations:**
 - A bundle is a snapshot of one version: rolling back means re-exporting a
@@ -599,7 +600,8 @@ version floated unnoticed (CI ran 3.12.16, local 3.12.3).
 registry, retraining or drift-triggered jobs, any access to the MLflow registry or
 `mlflow.db` from CI, scheduled runs, a Python version matrix, Codecov, and the
 monitoring stack. *(ADR-018 added steps to the existing Docker job for the M1
-log and `/metrics`; job names are unchanged.)*
+log and `/metrics`, and in M2 the compose profile check, promtool and a Prometheus
+target-up check; job names are unchanged.)*
 
 **Known limitations:**
 - The workflow has been validated as YAML and every script and test it uses has
@@ -658,7 +660,7 @@ Update Status column in EDA notebook. Remove features that show no signal.
 
 *See ADR-018: `prometheus-client` moved into the core and `serving` dependencies and the `monitoring` extra was removed.*
 
-### ADR-018: Monitoring M1: prediction log and /metrics (approved and implemented; verified locally on 2026-12-03, CI run pending)
+### ADR-018: Monitoring M1 (prediction log, /metrics) and M2 (Prometheus, Grafana) (M1 merged; M2 verified locally on 2026-12-03, CI run pending)
 Plan: `docs/plans/monitoring-m1.md` (source of truth for M1; M2 and M3 are outlined
 there and not approved).
 
@@ -716,5 +718,91 @@ rows, and `id -u` was 10001. Failure mode with `PREDICTION_LOG_DB=/nonexistent/x
 `/predict` returned 200 and `prediction_log_failures_total{reason="open"}` was 1.0.
 `docker compose down` was clean.
 
-**Not yet verified:** the new steps in the CI Docker job (`docker compose config -q`,
-the log write check, the unwritable-path container) have not run on GitHub.
+**M1 CI:** the new Docker-job steps (compose config, log write check, unwritable-path
+container) ran in PR #7, which was merged with all checks green (reported by the user).
+
+#### ADR-018, M2: Prometheus and Grafana (plan: `docs/plans/monitoring-m2.md`)
+**Decisions:**
+1. **Compose profile `monitoring`** with `prometheus` (`prom/prometheus:v3.16.0`) and
+   `grafana` (`grafana/grafana:13.3.2`), pinned by tag (chosen from the GitHub
+   latest-release API and Docker Hub tag checks on 2026-12-03; `v3.17.0` existed
+   only as a release candidate). The `api` service is unchanged and
+   `docker compose up api` starts neither. Host ports are bound to 127.0.0.1 and
+   overridable (`PROMETHEUS_PORT`, default 9090; `GRAFANA_PORT`, default 3000).
+2. **Prometheus** scrapes `api:8000` (the container port) every 15 s, keeps 7 days
+   (and at most 500 MB) in the named volume `prometheus_data`, and its config is
+   checked with `promtool` from the same image. This replaced a scaffold that
+   targeted `api:8001`.
+3. **Grafana:** the admin password comes from `GRAFANA_ADMIN_PASSWORD` in `.env`;
+   there is no default, and an entrypoint guard makes Grafana exit 1 when it is
+   empty (a `${VAR:?}` check could break `up api`). Anonymous access and sign-up
+   are off; outbound analytics and update checks are off. The datasource and the
+   dashboard are provisioned from files with fixed uids; data is in the named
+   volume `grafana_data`.
+4. **Dashboard** (`email-priority-reference-model`, 10 panels, titles say
+   "reference model"; no F1 or accuracy): a caveat text panel, model version,
+   request rate by handler and status (Docker health checks excluded), errors,
+   `/predict` p50 and p95, a score heatmap, score quantiles with `model_threshold`
+   as a dashed line (axis capped at 1), flagged rate, unseen-sender rate (both 0 to
+   100%) and log failures by reason. A test checks that every metric and label name
+   in a query is exported by `src/serving/metrics.py`.
+5. **Hardening:** `cap_drop: ALL`, `no-new-privileges`, read-only root filesystems
+   with writable named volumes only, config and dashboards mounted read-only, no
+   docker socket.
+6. **CI** (existing Docker job, no new job names): `docker compose --profile
+   monitoring config -q`, `promtool check config`, and an end-to-end step that
+   starts the pinned Prometheus image on a shared network with the running API
+   container and requires the target to be `up` at `http://api:8000/metrics` and
+   `predictions_total` to be at least 1.
+
+**Pitfall found in verification, and its fix (`239addb`):** labelled series were
+created lazily, so a series born with its first event has no earlier sample for
+`rate()` to start from. 30 requests in one second after startup left the `/predict`
+p95 panel empty, while a second, spread-out batch filled it. `Metrics` now creates
+`api_request_duration_seconds` for every known route template (not `/metrics`) and
+`api_requests_total` for statuses 200, 404, 422 and 500 at 0 at startup, and also
+for `unmatched`. Statuses outside that list (405, for example) are still created
+lazily.
+
+**Verified locally on 2026-12-03 (reported by the user, `API_PORT=8001`):**
+- Static tests in a bare environment (serving lock plus pytest only): 54 passed.
+- `up api` starts only `api`. With no password, `up grafana` exits 1 with
+  "GRAFANA_ADMIN_PASSWORD is empty: set it in .env".
+- Prometheus: the api target is up at `http://api:8000/metrics`; `predictions_total`
+  was 30 after 30 predictions; the failure counters were 0; `promtool` printed
+  SUCCESS; with the API stopped for 40 s the target showed `down`.
+- Grafana: 401 without credentials and 200 with; dashboard "Email priority API,
+  reference model (ADR-013)" with 10 panels and `provisioned` true; datasource
+  health OK; provisioning finished with no errors in the log.
+- After the lazy-series fix and a rebuild: `api_request_duration_seconds_count{handler="/predict"}`
+  was 0.0 at startup; after a 30-request burst in about 1 s,
+  `rate(...[5m])` was 0.106 and the p95 panel drew.
+- Users and hardening: api uid 10001, prometheus 65534, grafana 472 (`user: 472:0`);
+  all three have a read-only root filesystem, `cap_drop: [ALL]`,
+  `no-new-privileges:true` and ports bound to 127.0.0.1.
+- Persistence: across `down` and `up` and several Prometheus restarts,
+  `max_over_time(predictions_total[2h])` was 60, the peak from traffic sent before
+  the restarts.
+
+**Dashboard fixes after verification (`9aea16c`):** the request-rate panel excludes
+`handler="/health"` (the Docker health check polls it every 30 s) and the score
+quantiles axis has `max: 1`.
+
+**Known limitations (accepted):**
+- **Grafana runs as `472:0`**: uid 472 with the root group (gid 0), the image
+  default. It is not restricted further in M2.
+- No TLS anywhere (HTTP on 127.0.0.1) and no authentication on the Prometheus API;
+  the Grafana admin password is a plain environment variable, visible in
+  `docker inspect`.
+- Grafana applies the admin password only when it first creates its database;
+  changing `.env` later does not change an existing `grafana_data` volume.
+- A heatmap cannot overlay the threshold, so the threshold is on the quantiles
+  panel. Quantiles come from histogram buckets (coarse at low traffic; resolution
+  near the 0.9943 threshold is `.99 .994 .996 .998 1.0`). The heatmap's
+  rendering in Grafana 13 is not recorded as checked.
+- Retention is 7 days and no alert rules exist (out of scope).
+- Prometheus range queries need `curl -g` or URL-encoding (see the README).
+
+**Not yet verified:** the new CI Docker-job steps (the profile config check,
+promtool, and the Prometheus target-up check) have not run on GitHub. M3 (drift
+service, traffic simulator) is NOT STARTED and needs its own approved plan.

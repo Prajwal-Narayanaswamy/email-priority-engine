@@ -1,6 +1,6 @@
 # Monitoring stage, step M2: Prometheus and Grafana (compose profile `monitoring`)
 
-Status: APPROVED (2026-12-03) with the decisions below. Implementation starts with this file's commit.
+Status: APPROVED (2026-12-03) with the decisions below; implemented and verified locally 2026-12-03, CI run pending. Dashboard changes after verification are listed at the end.
 Rules: AGENTS.md applies; where ponytail guidance conflicts with AGENTS.md, AGENTS.md wins.
 Branch: `feature/monitoring-m2`, created from `main` at `674f940` (PR #7, M1, merged).
 Builds on: `docs/plans/monitoring-m1.md` (M2 outline at its end) and ADR-018.
@@ -102,7 +102,7 @@ Nine data panels plus one text panel (the original 12 were cut as described belo
 |---|---|---|---|
 | 1 | Reference model (ADR-013) | text | none. "Reference model per ADR-013; not a genuine urgency predictor. Scores are uncalibrated. No F1 or accuracy is shown here." |
 | 2 | Model version (reference model) | stat | `model_info`, legend `v{{model_version}}`, shows the series name |
-| 3 | Request rate by handler and status | time series | `sum by (handler, status) (rate(api_requests_total[$__rate_interval]))` |
+| 3 | Request rate by handler and status (excluding /health) | time series | `sum by (handler, status) (rate(api_requests_total{handler!="/health"}[$__rate_interval]))` |
 | 4 | Errors per second | time series | A (5xx): `sum(rate(api_requests_total{status=~"5.."}[$__rate_interval])) or vector(0)`; B (4xx): `sum(rate(api_requests_total{status=~"4.."}[$__rate_interval])) or vector(0)` |
 | 5 | /predict latency p50 and p95 | time series | A: `histogram_quantile(0.5, sum by (le) (rate(api_request_duration_seconds_bucket{handler="/predict"}[$__rate_interval])))`; B: same with `0.95` |
 | 6 | Score distribution over time (reference model) | heatmap | `sum by (le) (increase(prediction_score_bucket[$__rate_interval]))`, format `heatmap`, legend `{{le}}` |
@@ -219,3 +219,8 @@ See "Approved decisions" at the top. The four open questions were answered as: a
 - The Compose behavior around required variables in inactive profiles is from memory; the design avoids depending on it.
 - Grafana 13 dashboard JSON schema details (heatmap options in particular) are written from memory of the 10 to 12 format; the screenshot step is the real test.
 - Release notes and security advisories for Prometheus v3.16.0 and Grafana 13.3.2.
+
+## Changes after verification (2026-12-03)
+
+- Request-rate panel excludes `handler="/health"` (Docker health checks) and the score-quantiles axis has `max: 1`.
+- `Metrics` pre-creates the route-template and status series at 0 (commit `239addb`), after the first burst after startup left the p95 panel empty. The plan's section 4 said counters with labels only appear after the first event; that is no longer true for known routes and statuses 200, 404, 422 and 500.
