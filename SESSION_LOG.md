@@ -7,6 +7,64 @@ Be specific. "Worked on features" is useless. "Ran feature_flow.py, got KeyError
 sender column, traced to ingest output missing sender_email field" is useful.
 ---
 
+### Session: 2026-12-03 (monitoring M2: Prometheus and Grafana, verified locally; docs)
+**Stage:** Monitoring, step M2 (plan `docs/plans/monitoring-m2.md`, ADR-018 M2
+section) on `feature/monitoring-m2`, created from `main` at `674f940`. Not pushed
+(push command and compare URL printed for the user). The M1 session entries below
+stay as history.
+
+**Reported by the user (not verified by me):** PR #7 (monitoring M1) merged with all
+CI checks green; the M2 terminal verification below.
+
+**Done:** compose profile `monitoring` (`prom/prometheus:v3.16.0`,
+`grafana/grafana:13.3.2`; ports 127.0.0.1:9090 and :3000, overridable);
+`prometheus/prometheus.yml` fixed (`api:8000`, 15 s, 7-day retention); Grafana
+datasource and dashboard provisioning with fixed uids and an admin password that must
+come from `.env`; a 10-panel dashboard; tests (`tests/test_monitoring_files.py`, updated
+`tests/test_docker_files.py`); CI steps in the existing Docker job (profile config,
+promtool, Prometheus target-up). `.env.example` `PROMETHEUS_PORT` corrected from 8001
+to 9090. AGENTS.md line 90, the ARCHITECTURE.md diagram line (drift score is M3) and
+the ADR-015/016 notes updated. `docs/plans/monitoring-m1.md` mode 755 to 644.
+
+**Found in verification and fixed:**
+- Lazy labelled series (`239addb`): 30 requests in one second after startup left the
+  `/predict` p95 panel empty, because a series born with its first event has no
+  earlier sample for `rate()`. `Metrics` now pre-creates route-template series
+  (`api_request_duration_seconds`) and statuses 200, 404, 422, 500
+  (`api_requests_total`), plus `unmatched`, at 0. Verified after a rebuild: count 0.0
+  at startup, `rate(...[5m])` 0.106 after a 30-request burst, p95 panel draws.
+- Dashboard (`32c0868`, `9aea16c`): ratio panels span 0 to 100%; request rate excludes
+  `/health`; score-quantiles axis max 1.
+
+**Verified locally (user's terminal, `API_PORT=8001`):** bare-environment static tests
+54 passed (serving lock plus pytest only); `up api` starts only `api`; the password
+guard exits 1 with "GRAFANA_ADMIN_PASSWORD is empty: set it in .env"; Prometheus api
+target up at `http://api:8000/metrics`, `predictions_total` 30 after 30 predictions,
+failure counters 0, promtool SUCCESS, target `down` after the API was stopped 40 s;
+Grafana 401 without auth and 200 with, 10 panels, provisioned true, datasource health
+OK, provisioning finished with no errors; users api 10001, prometheus 65534, grafana
+472 (`472:0`, root group, the image default: recorded as a limitation); all three
+read-only root, `cap_drop ALL`, no-new-privileges, ports on 127.0.0.1; data survived
+`down`/`up` and several Prometheus restarts (`max_over_time(predictions_total[2h])`
+60).
+**Not verified:** the new CI Docker-job steps on GitHub; the full suite after the
+M2 changes (the 150-test targeted run was mine; the full suite was not rerun); the
+heatmap's rendering of the `le` buckets (not reported); the screenshot step (stays
+local; the README screenshot waits for M3's simulator run).
+
+**Decisions:** tags only (no digests); e2e CI check added; screenshot not committed.
+Port 8000 is taken by splunkd on this machine, so docs use 8001. README run steps use a
+two-line `.env` (not a copy of `.env.example`, because `config.py` loads `.env`), `up -d
+--wait`, and `curl -g` for Prometheus range queries.
+
+**Next session — first thing to do:**
+> Push `feature/monitoring-m2`, open the PR, and read the Docker job's new steps in
+> the CI log (profile config, promtool, target-up). Check the required status check
+> names still match the job names. After the merge, update this log and delete the
+> branch. M3 (drift service, simulator) needs its own plan and approval first.
+
+---
+
 ### Session: 2026-12-03 (monitoring M1 implemented; verified locally, CI run pending)
 **Stage:** Monitoring, step M1 (plan: `docs/plans/monitoring-m1.md`, ADR-018) on
 `feature/monitoring-m1`. Code, tests, lock, Dockerfile, compose, CI steps and

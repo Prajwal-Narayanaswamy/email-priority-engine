@@ -7,6 +7,8 @@ status codes only, never raw paths, senders or subjects.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from prometheus_client import (
     CollectorRegistry,
     Counter,
@@ -49,12 +51,25 @@ SCORE_BUCKETS: tuple[float, ...] = (
     1.0,
 )
 FAILURE_REASONS: tuple[str, ...] = ("open", "write")
+#: Status codes whose request series exist at 0 from startup, so the first burst
+#: after a restart is visible to rate() (a series born with its first event has no
+#: earlier sample to take a rate from).
+PRECREATED_STATUSES: tuple[int, ...] = (200, 404, 422, 500)
 
 
 class Metrics:
     """All API metrics on one private registry."""
 
-    def __init__(self, metadata: ServingMetadata, log_enabled: bool) -> None:
+    def __init__(
+        self,
+        metadata: ServingMetadata,
+        log_enabled: bool,
+        handlers: Iterable[str] = (),
+    ) -> None:
+        """Create the registry; `handlers` are the known route templates.
+
+        Never pass `/metrics` (the middleware does not count it) or raw paths.
+        """
         self.registry = CollectorRegistry()
         reg = self.registry
         self.requests = Counter(
@@ -103,6 +118,10 @@ class Metrics:
             ["model_version", "bundle_sha256"],
             registry=reg,
         )
+        for handler in (*handlers, UNMATCHED_HANDLER):
+            self.duration.labels(handler)
+            for status in PRECREATED_STATUSES:
+                self.requests.labels(handler, str(status))
         for reason in FAILURE_REASONS:
             self.log_failures.labels(reason)  # export 0 so rate() has a series
         self.log_enabled.set(1 if log_enabled else 0)

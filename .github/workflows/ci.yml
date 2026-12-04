@@ -84,9 +84,20 @@ jobs:
         run: |
           python -m pip install --require-hashes -r requirements-serving.lock
           python -m pip install pytest
-          pytest -q --noconftest tests/test_docker_files.py
-      - name: Validate docker-compose.yml
-        run: docker compose config -q
+          pytest -q --noconftest tests/test_docker_files.py tests/test_monitoring_files.py
+      - name: Validate docker-compose.yml (with and without the monitoring profile)
+        run: |
+          docker compose config -q
+          docker compose --profile monitoring config -q
+      # promtool ships in the pinned Prometheus image; the tag is read from the
+      # compose file so it lives in one place.
+      - name: Check the Prometheus config with promtool
+        run: |
+          image=$(docker compose --profile monitoring config --images | grep '^prom/prometheus:')
+          echo "promtool from $image"
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/prometheus:/etc/prometheus:ro" \
+            "$image" check config /etc/prometheus/prometheus.yml
       - uses: docker/setup-buildx-action@v3
       - name: Build the serving image
         uses: docker/build-push-action@v6
@@ -185,8 +196,46 @@ jobs:
           [ "$code" = 200 ]
           curl -s http://127.0.0.1:8002/metrics \
             | grep -E '^prediction_log_failures_total\{reason="open"\} [1-9]'
+      # End to end: Prometheus (the pinned image, the repo config) must reach the
+      # running API as api:8000 on a shared network and report the target up.
+      # This is the check that catches a wrong scrape target or port.
+      - name: Prometheus scrapes the API (target up)
+        run: |
+          image=$(docker compose --profile monitoring config --images | grep '^prom/prometheus:')
+          docker network create ci-net
+          docker network connect ci-net api
+          docker run -d --name prom --network ci-net -p 127.0.0.1:9090:9090 \
+            -v "$PWD/prometheus:/etc/prometheus:ro" \
+            "$image" \
+            --config.file=/etc/prometheus/prometheus.yml \
+            --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=1d
+          state=none
+          for _ in $(seq 1 30); do
+            state=$(curl -s http://127.0.0.1:9090/api/v1/targets | python3 -c "
+          import json, sys
+          targets = json.load(sys.stdin)['data']['activeTargets']
+          print(targets[0]['scrapeUrl'] + ' ' + targets[0]['health'] if targets else 'none')
+          " 2>/dev/null || echo none)
+            [ "$state" = "http://api:8000/metrics up" ] && break
+            sleep 2
+          done
+          echo "target: $state"
+          [ "$state" = "http://api:8000/metrics up" ]
+          value=0
+          for _ in $(seq 1 15); do
+            value=$(curl -s 'http://127.0.0.1:9090/api/v1/query?query=predictions_total' | python3 -c "
+          import json, sys
+          result = json.load(sys.stdin)['data']['result']
+          print(result[0]['value'][1] if result else 0)
+          " 2>/dev/null || echo 0)
+            python3 -c "import sys; sys.exit(0 if float('$value') >= 1 else 1)" && break
+            sleep 2
+          done
+          echo "predictions_total seen by Prometheus: $value"
+          python3 -c "import sys; sys.exit(0 if float('$value') >= 1 else 1)"
       - name: Container logs
         if: always()
         run: |
           docker logs api || true
           docker logs api-nolog || true
+          docker logs prom || true

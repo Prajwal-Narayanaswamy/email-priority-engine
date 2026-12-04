@@ -86,8 +86,10 @@ APIs. These rules apply to any coding agent.
   `@task`. Every flow runs on its own: `python -m src.flows.<name>`.
 
 ## Docker and serving
-- Every service has its own Dockerfile with a healthcheck. Compose is currently
-  api-only; monitoring services return in their own stage.
+- Every service has a healthcheck. `api` has its own Dockerfile; the
+  `prometheus` and `grafana` services (compose profile `monitoring`, ADR-018) use
+  pinned upstream images with healthchecks defined in compose. `up api` starts
+  neither. A new service needs its own Dockerfile or a pinned upstream image.
 - Never use `latest` tags; pin versions. Follow ADR-015 for the image and
   bundle design.
 

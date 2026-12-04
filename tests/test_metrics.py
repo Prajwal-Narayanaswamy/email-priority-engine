@@ -72,7 +72,7 @@ def test_request_labels_are_handler_and_status(metrics: Metrics) -> None:
 def test_many_unmatched_paths_collapse_to_one_label_set(metrics: Metrics) -> None:
     for i in range(100):
         metrics.observe_request(m.UNMATCHED_HANDLER, 404, 0.001)
-    samples = parse(metrics)["api_requests_total"]
+    samples = [s for s in parse(metrics)["api_requests_total"] if s.value]
     assert len(samples) == 1
     assert samples[0].labels == {"handler": "unmatched", "status": "404"}
     assert samples[0].value == 100
@@ -154,3 +154,28 @@ def test_model_info_carries_the_bundle_sha256() -> None:
     assert (
         value(labelled, "model_info", model_version="3", bundle_sha256="ab" * 32) == 1
     )
+
+
+def test_known_handlers_and_statuses_exist_at_zero_from_the_start() -> None:
+    fresh = Metrics(make_metadata(), log_enabled=True, handlers=["/predict", "/health"])
+    for handler in ("/predict", "/health", m.UNMATCHED_HANDLER):
+        assert value(fresh, "api_request_duration_seconds_count", handler=handler) == 0
+        assert (
+            value(
+                fresh, "api_request_duration_seconds_bucket", handler=handler, le="+Inf"
+            )
+            == 0
+        )
+        for status in m.PRECREATED_STATUSES:
+            labels = {"handler": handler, "status": str(status)}
+            assert value(fresh, "api_requests_total", **labels) == 0, labels
+    assert value(fresh, "api_requests_total", handler="/metrics", status="200") is None
+    assert m.PRECREATED_STATUSES == (200, 404, 422, 500)
+
+
+def test_precreated_series_stay_bounded_and_count_from_zero() -> None:
+    fresh = Metrics(make_metadata(), log_enabled=True, handlers=["/predict"])
+    assert len(parse(fresh)["api_requests_total"]) == 2 * len(m.PRECREATED_STATUSES)
+    fresh.observe_request("/predict", 200, 0.01)
+    assert value(fresh, "api_requests_total", handler="/predict", status="200") == 1
+    assert value(fresh, "api_request_duration_seconds_count", handler="/predict") == 1

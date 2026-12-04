@@ -240,15 +240,20 @@ def test_dockerignore_does_not_exclude_what_the_image_copies() -> None:
 # ---- docker-compose.yml
 
 
-def _service() -> dict:
+def _compose() -> dict:
     compose = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))
-    assert list(compose["services"]) == ["api"]
+    assert list(compose["services"]) == ["api", "prometheus", "grafana"]
     assert "version" not in compose
-    return compose["services"]["api"]
+    return compose
 
 
-def test_compose_has_only_the_hardened_api_service() -> None:
+def _service(name: str = "api") -> dict:
+    return _compose()["services"][name]
+
+
+def test_compose_api_service_is_hardened_and_not_in_a_profile() -> None:
     api = _service()
+    assert "profiles" not in api and "depends_on" not in api
     assert api["build"]["dockerfile"] == "docker/api/Dockerfile"
     assert api["ports"] == ["127.0.0.1:${API_PORT:-8000}:8000"]
     assert api["read_only"] is True
@@ -283,3 +288,91 @@ def test_compose_healthcheck_matches_the_image() -> None:
     assert "curl" not in json.dumps(check).lower()
     assert "urllib.request" in check["test"][-1]
     assert check["start_period"] == "40s"
+
+
+# ---- monitoring profile (ADR-018, M2)
+
+MONITORING = ("prometheus", "grafana")
+
+
+@pytest.mark.parametrize("name", MONITORING)
+def test_monitoring_services_are_only_in_the_monitoring_profile(name: str) -> None:
+    assert _service(name)["profiles"] == ["monitoring"]
+
+
+@pytest.mark.parametrize("name", MONITORING)
+def test_monitoring_images_are_pinned_not_latest(name: str) -> None:
+    image = _service(name)["image"]
+    assert re.fullmatch(r"[a-z0-9./-]+:v?\d+\.\d+\.\d+", image), image
+    assert not image.endswith(":latest")
+
+
+def test_monitoring_image_tags_are_the_approved_ones() -> None:
+    assert _service("prometheus")["image"] == "prom/prometheus:v3.16.0"
+    assert _service("grafana")["image"] == "grafana/grafana:13.3.2"
+
+
+@pytest.mark.parametrize("name", MONITORING)
+def test_monitoring_services_are_hardened(name: str) -> None:
+    svc = _service(name)
+    assert svc["read_only"] is True
+    assert svc["cap_drop"] == ["ALL"]
+    assert "no-new-privileges:true" in svc["security_opt"]
+    assert svc["user"].split(":")[0] not in {"root", "0"}
+    assert "privileged" not in svc
+    mounts = svc["volumes"]
+    assert not any("docker.sock" in str(m) for m in mounts)
+    for mount in mounts:
+        if mount["type"] == "bind":
+            assert mount["read_only"] is True, mount  # config is never writable
+
+
+@pytest.mark.parametrize(
+    ("name", "port_var", "container_port"),
+    [
+        ("prometheus", "PROMETHEUS_PORT:-9090", 9090),
+        ("grafana", "GRAFANA_PORT:-3000", 3000),
+    ],
+)
+def test_monitoring_ports_are_local_only_and_overridable(
+    name: str, port_var: str, container_port: int
+) -> None:
+    assert _service(name)["ports"] == [f"127.0.0.1:${{{port_var}}}:{container_port}"]
+
+
+def test_monitoring_data_lives_in_named_volumes() -> None:
+    compose = _compose()
+    assert {"prometheus_data", "grafana_data", "prediction_log"} <= set(
+        compose["volumes"]
+    )
+    prom = {v["target"]: v for v in _service("prometheus")["volumes"]}
+    assert prom["/prometheus"]["type"] == "volume"
+    graf = {v["target"]: v for v in _service("grafana")["volumes"]}
+    assert graf["/var/lib/grafana"]["type"] == "volume"
+
+
+def test_prometheus_retention_flags_and_repeated_defaults() -> None:
+    command = _service("prometheus")["command"]
+    assert "--config.file=/etc/prometheus/prometheus.yml" in command
+    assert "--storage.tsdb.path=/prometheus" in command
+    assert "--storage.tsdb.retention.time=7d" in command
+    assert any(c.startswith("--storage.tsdb.retention.size=") for c in command)
+
+
+def test_grafana_has_no_default_password_and_no_anonymous_access() -> None:
+    env = _service("grafana")["environment"]
+    assert env["GF_SECURITY_ADMIN_PASSWORD"] == "${GRAFANA_ADMIN_PASSWORD:-}"
+    assert env["GF_AUTH_ANONYMOUS_ENABLED"] == "false"
+    assert env["GF_USERS_ALLOW_SIGN_UP"] == "false"
+    assert env["GF_LOG_MODE"] == "console"  # read-only root: no log file
+    text = COMPOSE.read_text(encoding="utf-8")
+    assert not re.search(r"(?im)^\s*GF_SECURITY_ADMIN_PASSWORD:\s*(?!\$\{)\S", text)
+    guard = " ".join(_service("grafana")["entrypoint"])
+    assert "GF_SECURITY_ADMIN_PASSWORD" in guard and "exit 1" in guard
+    assert "exec /run.sh" in guard
+
+
+def test_env_example_has_no_monitoring_default_password_and_sane_ports() -> None:
+    lines = (ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    assert "GRAFANA_ADMIN_PASSWORD=" in lines
+    assert "PROMETHEUS_PORT=9090" in lines and "GRAFANA_PORT=3000" in lines

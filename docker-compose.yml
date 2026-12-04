@@ -1,7 +1,8 @@
-# Serving only (ADR-015). The image is generic; the model bundle is mounted
+# api: serving (ADR-015). The image is generic; the model bundle is mounted
 # read-only. Export it first:  python -m scripts.export_model_bundle
-# Monitoring services (mlflow server, prometheus, grafana) return in their own
-# stage; prometheus/ and grafana/ are kept as scaffolding for it.
+# prometheus and grafana: compose profile "monitoring" (ADR-018, M2). They start
+# only with `docker compose --profile monitoring up -d`; `up api` starts neither.
+# Set GRAFANA_ADMIN_PASSWORD in .env before starting grafana (no default exists).
 services:
   api:
     build:
@@ -50,5 +51,106 @@ services:
       retries: 3
       start_period: 40s
 
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:v3.16.0
+    depends_on:
+      api:
+        condition: service_started
+    # Overriding command replaces the image defaults, so the first two flags repeat them.
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=500MB
+    user: "65534:65534"
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      # The directory, not the single file, so an editor replacing the file cannot
+      # leave a stale mount.
+      - type: bind
+        source: ./prometheus
+        target: /etc/prometheus
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: volume
+        source: prometheus_data
+        target: /prometheus
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+    healthcheck:
+      test: ["CMD", "promtool", "check", "healthy", "--url=http://127.0.0.1:9090"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  grafana:
+    profiles: ["monitoring"]
+    image: grafana/grafana:13.3.2
+    depends_on:
+      prometheus:
+        condition: service_started
+    # Fail loudly instead of falling back to Grafana's default admin/admin. A
+    # `:?` check in the environment block could break `up api`, so the guard lives here.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - '[ -n "$$GF_SECURITY_ADMIN_PASSWORD" ] || { echo "GRAFANA_ADMIN_PASSWORD is empty: set it in .env" >&2; exit 1; }; exec /run.sh'
+    user: "472:0"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      # The default also writes /var/log/grafana, which a read-only root forbids.
+      GF_LOG_MODE: console
+    volumes:
+      - type: bind
+        source: ./grafana/provisioning
+        target: /etc/grafana/provisioning
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./grafana/dashboards
+        target: /etc/grafana/dashboards
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: volume
+        source: grafana_data
+        target: /var/lib/grafana
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
 volumes:
   prediction_log:
+  prometheus_data:
+  grafana_data:

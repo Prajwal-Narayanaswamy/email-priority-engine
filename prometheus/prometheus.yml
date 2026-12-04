@@ -1,9 +1,11 @@
+# Scrapes the API on the compose network (ADR-018, M2). The target is the
+# container port 8000, never the host API_PORT.
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
 scrape_configs:
-  - job_name: "email-pipeline-api"
+  - job_name: email-priority-api
+    metrics_path: /metrics
     static_configs:
-      - targets: ["api:8001"]
-    metrics_path: "/metrics"
+      - targets: ["api:8000"]
